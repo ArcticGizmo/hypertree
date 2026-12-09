@@ -7,9 +7,39 @@ namespace Hypertree.Desktops;
 /// against a fake, and (b) an OS-update GUID/vtable break — or a swap to komorebi — is a
 /// single-file change, never a change to Hypertree's logic. (See docs/design/m0-findings.md for
 /// the proven native implementation and its per-build GUIDs.)
+/// <para>
+/// The shell behind it can disappear and come back (explorer.exe crashing or restarting). The app tells
+/// the controller when it sees that happen (<see cref="ShellLost"/>, <see cref="Reconnect"/>), and an
+/// implementation also reconnects by itself if it finds the connection dead first. While the shell is
+/// down, any member may throw <see cref="ShellUnavailableException"/>; callers treat that as "not possible
+/// right now".
+/// </para>
 /// </summary>
 public interface IDesktopController
 {
+    /// <summary>
+    /// Raised after the controller has reconnected to a shell that restarted. State the old shell held is
+    /// gone, most visibly window pins (<see cref="PinWindow"/>), so anything that pinned a window should
+    /// pin it again. May be raised from inside any member call, on the thread that made it. The default
+    /// does nothing, for controllers whose backend cannot restart (test fakes).
+    /// </summary>
+    event Action? ShellReconnected { add { } remove { } }
+
+    /// <summary>
+    /// The shell has gone (a watcher saw it exit). Drop the connection; until <see cref="Reconnect"/> is
+    /// called, every member throws <see cref="ShellUnavailableException"/> at once, without trying to
+    /// reach a shell that isn't there.
+    /// </summary>
+    void ShellLost() { }
+
+    /// <summary>
+    /// A shell has started (a watcher saw it come up): connect to it now instead of on the next call.
+    /// Returns true when connected; false if the shell isn't ready to serve desktops yet, in which case the
+    /// controller connects by itself on a later call. Raises <see cref="ShellReconnected"/> when it
+    /// replaced a lost connection.
+    /// </summary>
+    bool Reconnect() => true;
+
     /// <summary>Number of virtual desktops the OS currently has.</summary>
     int Count { get; }
 

@@ -55,6 +55,17 @@ public sealed class DiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public void Note_records_a_recovery_after_the_failure_it_ends()
+    {
+        Diagnostics.Swallowed(new Exception("shell gone"), "Controller: lost the shell");
+        Diagnostics.Note("Controller: reconnected");
+
+        string log = File.ReadAllText(Diagnostics.FilePath);
+        Assert.Contains("reconnected", log);
+        Assert.True(log.IndexOf("shell gone", StringComparison.Ordinal) < log.IndexOf("reconnected", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Swallowed_rolls_the_log_once_it_passes_the_cap()
     {
         // The cap is 128 KB; each entry carries the full exception, so a few hundred are plenty to cross it.

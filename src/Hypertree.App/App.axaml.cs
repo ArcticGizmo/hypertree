@@ -126,6 +126,7 @@ public sealed partial class App : Application
             }
 
             desktop.Exit += (_, _) => Teardown();
+            Dispatcher.UIThread.UnhandledException += OnUnhandledException;
             try { Startup(); }
             catch (Exception ex)
             {
@@ -140,6 +141,8 @@ public sealed partial class App : Application
     private void Startup()
     {
         _desktops = PlatformServices.CreateDesktopController();
+        _desktops.ShellReconnected += OnShellReconnected;
+        StartWatchingShell(); // explorer.exe exiting / restarting (see App.Shell.cs)
         _activator = PlatformServices.CreateForegroundActivator();
         _startup = PlatformServices.CreateStartupManager();
         _appCatalog = PlatformServices.CreateAppCatalog();
@@ -558,6 +561,8 @@ public sealed partial class App : Application
     {
         _shuttingDown = true; // stop the settings window's Closed handler from re-registering hotkeys on exit
         _gesturePoll?.Stop();
+        _shellWatcher?.Dispose();
+        _shellToast?.Close();
         _monitorLayout?.Dispose(); // stops the poll timer and closes the debug overlay
         _watcher?.Dispose();
         _control?.Dispose();  // stop accepting before the status file says we've gone

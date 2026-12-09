@@ -327,6 +327,14 @@ internal sealed class OverlayStage
         }
     }
 
+    /// <summary>Pin the visible overlay windows again after the shell restarted (a new explorer.exe has
+    /// no record of the old pins). Hidden ones are pinned again whenever they are next shown.</summary>
+    public void Repin()
+    {
+        if (_host is { IsVisible: true }) Pin(_host);
+        foreach (Window d in _dims) if (d.IsVisible) Pin(d);
+    }
+
     private void Pin(Window w)
     {
         nint h = w.TryGetPlatformHandle()?.Handle ?? 0;

@@ -9,6 +9,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.5.11] - 2026-12-09
+
+### Fixed
+
+- No crash when explorer.exe crashes or restarts.
+- A message in the middle of the screen says Hypertree is waiting while Explorer is down.
+- Reconnects the moment Explorer is back, and pins the taskbar pill and switcher to every desktop again.
+
+---
+
 ## [v0.5.10] - 2026-11-27
 
 ### Fixed

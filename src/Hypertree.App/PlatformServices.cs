@@ -25,6 +25,7 @@ internal static class PlatformServices
     public static IAppCatalog CreateAppCatalog() => new Impl.ShellAppCatalog();
     public static IAppLauncher CreateAppLauncher() => new Impl.ShellAppLauncher();
     public static IAppIconProvider CreateAppIconProvider() => new Impl.ShellIconProvider();
+    public static IShellWatcher CreateShellWatcher() => new Impl.ExplorerWatcher();
 #else
     public static IDesktopController CreateDesktopController()
         => throw new PlatformNotSupportedException("No desktop controller for this platform yet.");
@@ -44,5 +45,7 @@ internal static class PlatformServices
         => throw new PlatformNotSupportedException("No app launcher for this platform yet.");
     public static IAppIconProvider CreateAppIconProvider()
         => throw new PlatformNotSupportedException("No app icon provider for this platform yet.");
+    public static IShellWatcher CreateShellWatcher()
+        => throw new PlatformNotSupportedException("No shell watcher for this platform yet.");
 #endif
 }
