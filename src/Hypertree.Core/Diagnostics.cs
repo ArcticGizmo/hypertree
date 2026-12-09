@@ -40,12 +40,20 @@ public static class Diagnostics
     /// stable label for the call site (e.g. <c>"FileStateStore.Save"</c>) so the log stays greppable. Never
     /// throws — a failure to record is itself swallowed, because there is nowhere left to report it.
     /// </summary>
-    public static void Swallowed(Exception ex, string context)
+    public static void Swallowed(Exception ex, string context) => Write(context, ex.ToString());
+
+    /// <summary>
+    /// Record a notable recovery that has no exception of its own, such as reconnecting to a shell that
+    /// restarted, so the log shows where a run of <see cref="Swallowed"/> failures ended. Never throws.
+    /// </summary>
+    public static void Note(string context) => Write(context, null);
+
+    private static void Write(string context, string? detail)
     {
         try
         {
             string entry = $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ss.fffZ}  [{context}]{Environment.NewLine}" +
-                           $"{ex}{Environment.NewLine}{Environment.NewLine}";
+                           (detail is null ? "" : $"{detail}{Environment.NewLine}") + Environment.NewLine;
             lock (Gate)
             {
                 string path = FilePath;

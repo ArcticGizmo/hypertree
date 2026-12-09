@@ -295,6 +295,15 @@ internal static class DesignShot
                                           onSave: (_, _) => { }, activator,
                                           new UpdateHooks(() => { }, () => { }, () => null));
         SaveCard(settings, Path.Combine(outDir, "card-settings.png"));
+
+        // The explorer-restart toast, in both states. Otherwise only reachable by killing explorer.exe.
+        foreach (bool waiting in new[] { true, false })
+        {
+            var toast = new ShellToast();
+            toast.Compose(waiting);
+            toast.ForStill();
+            SaveCard(toast, Path.Combine(outDir, waiting ? "card-shell-waiting.png" : "card-shell-ready.png"));
+        }
     }
 
     /// <summary>

@@ -486,6 +486,14 @@ internal sealed class SwitcherWindow : Window
         Reposition();
     }
 
+    /// <summary>Pin again after the shell restarted (a new explorer.exe has no record of the old pin).
+    /// Only while shown; a hidden window re-pins itself the next time it is shown.</summary>
+    public void Repin()
+    {
+        _pinned = false;
+        if (IsVisible) EnsurePinned();
+    }
+
     private void EnsurePinned()
     {
         if (_pinned) return;
