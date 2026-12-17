@@ -7,6 +7,12 @@ setlocal
 ::   publish.bat --install       pack, then run the installer
 ::   publish.bat 0.2.0           pack a specific version
 ::   publish.bat 0.2.0 --install
+::   publish.bat arm64           the native Windows-on-ARM package (any order, with any of the above)
+::
+:: Architecture defaults to x64. arm64 packs on Velopack's "win-arm64" channel (Hypertree-win-arm64-Setup.exe,
+:: releases.win-arm64.json, ...), exactly as release.yml's ARM64 leg does; x64 stays on the default "win"
+:: channel, so its file names - and every existing install's update feed - are unchanged. Either can be built
+:: on either kind of machine; only the matching one can be run (an x64 build runs emulated on ARM64).
 ::
 :: This produces the SAME package CI does (same packId, same install location), so it is the only way
 :: to exercise the parts that only exist inside an installer: the PATH entry going on at install and
@@ -18,10 +24,25 @@ setlocal
 
 set VERSION=
 set DOINSTALL=
+set ARCH=x64
+
+:: Started from a PowerShell 7 terminal, this script inherits pwsh's PSModulePath, and the Windows PowerShell
+:: 5.1 calls below then can't load their own modules: Get-FileHash is "not recognized", and the checksum step
+:: can write an empty SHA256SUMS.txt and carry on (found in ../perch). Clearing it (local to this script) lets
+:: 5.1 use its own.
+set PSModulePath=
 
 :parse
 if "%~1"=="" goto parsed
-if /i "%~1"=="--install" (set DOINSTALL=1) else (set VERSION=%~1)
+if /i "%~1"=="--install" (
+    set DOINSTALL=1
+) else if /i "%~1"=="x64" (
+    set ARCH=x64
+) else if /i "%~1"=="arm64" (
+    set ARCH=arm64
+) else (
+    set VERSION=%~1
+)
 shift
 goto parse
 :parsed
@@ -37,8 +58,21 @@ if "%VERSION%"=="" (
     exit /b 1
 )
 
+set RID=win-%ARCH%
+if "%ARCH%"=="arm64" (
+    set PACK_ARCH_ARGS=--runtime win-arm64 --channel win-arm64
+    set SETUP=Hypertree-win-arm64-Setup.exe
+) else (
+    set PACK_ARCH_ARGS=
+    set SETUP=Hypertree-win-Setup.exe
+)
+
+:: One publish dir per arch, so a previous build of the other arch (same file names, other machine code) can
+:: never be packed into this one.
+set PUBDIR=publish\%RID%\
+
 echo.
-echo === Building Hypertree v%VERSION% ===
+echo === Building Hypertree v%VERSION% for %RID% ===
 echo.
 
 :: Both output folders are cleared every run. publish\ so a stale binary can't be packaged by accident;
@@ -48,9 +82,9 @@ echo.
 if exist publish rmdir /s /q publish
 if exist releases rmdir /s /q releases
 
-dotnet publish src\Hypertree.App\Hypertree.App.csproj -c Release -r win-x64 --self-contained true ^
+dotnet publish src\Hypertree.App\Hypertree.App.csproj -c Release -r %RID% --self-contained true ^
     -p:Version=%VERSION% ^
-    -o publish\
+    -o %PUBDIR%
 
 if %ERRORLEVEL% neq 0 (
     echo Tray build failed.
@@ -73,9 +107,9 @@ echo.
 :: command meant to sit in a shell prompt that is the difference that matters. Multi-file also costs
 :: almost nothing in package size here, because the tray is self-contained too and the .NET runtime
 :: files are already in publish\; only htree.exe (~200KB) is genuinely new.
-dotnet publish src\Hypertree.Cli\Hypertree.Cli.csproj -c Release -r win-x64 ^
+dotnet publish src\Hypertree.Cli\Hypertree.Cli.csproj -c Release -r %RID% ^
     -p:Version=%VERSION% ^
-    -o publish\
+    -o %PUBDIR%
 
 if %ERRORLEVEL% neq 0 (
     echo.
@@ -83,19 +117,19 @@ if %ERRORLEVEL% neq 0 (
     echo This build starts in ~127ms against single digits for AOT; install the C++ workload for an
     echo AOT-equivalent local build:  https://aka.ms/nativeaot-prerequisites
     echo.
-    dotnet publish src\Hypertree.Cli\Hypertree.Cli.csproj -c Release -r win-x64 --self-contained true ^
+    dotnet publish src\Hypertree.Cli\Hypertree.Cli.csproj -c Release -r %RID% --self-contained true ^
         -p:Version=%VERSION% ^
         -p:PublishAot=false ^
-        -o publish\
+        -o %PUBDIR%
 )
 
 :: Deliberately checked by existence rather than ERRORLEVEL. Inside the parenthesised block above,
 :: %ERRORLEVEL% expands when cmd PARSES the block, not when it runs - so it would still hold the failed
 :: AOT attempt's code and report a successful fallback as a failure. The file being there is the thing
 :: that actually matters, and publish\ was cleared at the start, so a stale copy can't satisfy it.
-if not exist publish\htree.exe (
+if not exist %PUBDIR%htree.exe (
     echo.
-    echo Error: htree.exe is missing from publish\ - the package would ship without the CLI.
+    echo Error: htree.exe is missing from %PUBDIR% - the package would ship without the CLI.
     exit /b 1
 )
 
@@ -107,10 +141,10 @@ vpk pack ^
     --packId Hypertree ^
     --packTitle "Hypertree" ^
     --packVersion %VERSION% ^
-    --packDir publish\ ^
+    --packDir %PUBDIR% ^
     --mainExe hypertree.exe ^
     --icon src\Hypertree.App\Assets\icon.ico ^
-    --outputDir releases\
+    --outputDir releases\ %PACK_ARCH_ARGS%
 
 if %ERRORLEVEL% neq 0 (
     echo Pack failed. Is the vpk CLI installed?  dotnet tool install -g vpk
@@ -127,7 +161,7 @@ echo.
 :: validates it as-is. The manifest itself is skipped with Where-Object, NOT -Exclude: Get-ChildItem
 :: silently IGNORES -Exclude when it is paired with -LiteralPath, so a re-run would otherwise hash the
 :: previous manifest into the new one.
-powershell -NoProfile -Command "$d = Resolve-Path 'releases'; $lines = Get-ChildItem -File -LiteralPath $d | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }; [System.IO.File]::WriteAllText((Join-Path $d 'SHA256SUMS.txt'), ($lines -join [char]10) + [char]10); Write-Host ('  ' + @($lines).Count + ' files hashed')"
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $d = Resolve-Path 'releases'; $lines = Get-ChildItem -File -LiteralPath $d | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }; [System.IO.File]::WriteAllText((Join-Path $d 'SHA256SUMS.txt'), ($lines -join [char]10) + [char]10); Write-Host ('  ' + @($lines).Count + ' files hashed')"
 
 if %ERRORLEVEL% neq 0 (
     echo Checksum generation failed.
@@ -140,8 +174,8 @@ echo   Uploading a release by hand? Include SHA256SUMS.txt - install.ps1 refuses
 echo.
 
 if not defined DOINSTALL (
-    echo To install this build:  publish.bat --install
-    echo   or run:               releases\Hypertree-win-Setup.exe
+    if "%ARCH%"=="arm64" (echo To install this build:  publish.bat arm64 --install) else (echo To install this build:  publish.bat --install)
+    echo   or run:               releases\%SETUP%
     exit /b 0
 )
 
@@ -150,12 +184,12 @@ echo.
 echo Close any running Hypertree first - the installer replaces the tray in place.
 echo.
 
-if not exist releases\Hypertree-win-Setup.exe (
-    echo Error: releases\Hypertree-win-Setup.exe not found.
+if not exist releases\%SETUP% (
+    echo Error: releases\%SETUP% not found.
     exit /b 1
 )
 
-start /wait "" releases\Hypertree-win-Setup.exe
+start /wait "" releases\%SETUP%
 
 echo.
 echo Installed. Open a NEW terminal - PATH changes don't reach shells that are already open - then:

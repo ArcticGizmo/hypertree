@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Windows on ARM
+
+- Native ARM64 build: on an ARM64 PC Hypertree no longer runs under x64 emulation.
+- The install one-liner picks the ARM64 build on an ARM64 PC, even from an x64 terminal. `HYPERTREE_ARCH=x64` forces the x64 build.
+- Each build updates on its own channel, so an ARM64 install stays ARM64.
+
+### Settings
+
+- Settings now has a sidebar with General, Appearance, Navigation, Shortcuts, and About & updates pages.
+- Each page groups its options into cards, with each option's explanation beside its control.
+- Shortcuts are grouped into moving around, history, and opening things.
+- About shows the version, architecture, update channel and install type, and copies them for bug reports.
+- An x64 copy on an ARM64 PC says it runs under emulation and how to move to the native build.
+- The sidebar shows a dot on About while an update is waiting.
+
 ---
 
 ## [v0.5.11] - 2026-12-09

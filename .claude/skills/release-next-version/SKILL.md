@@ -24,11 +24,15 @@ branches, re-tagging) is out of scope — stop and ask.
 - There is **no PR CI** — the only workflow is `release.yml`, so a PR never has checks. The gate before
   merging is the local build + test run in step 2. If a CI workflow is ever added, wait on its checks too
   (see step 4).
-- The Release workflow has a single Windows job, `release`: publish the tray app, publish the AOT `htree`
-  CLI into the same folder, Velopack pack, generate and verify `SHA256SUMS.txt`, then create the GitHub
-  Release. It fails before publishing if `Hypertree-win-Setup.exe` is missing or the checksum doesn't
-  match, so a failed run means **no Release at all** — never a half-populated one. A tag-triggered run's
-  `headBranch` is the tag name (e.g. `v0.5.8`). A healthy run takes about 2–3 minutes.
+- The Release workflow has two build legs, `build (x64)` on `windows-latest` and `build (arm64)` on
+  `windows-11-arm`. Each publishes the tray app and the AOT `htree` CLI into one folder for its
+  architecture, smoke-checks them and packs them with Velopack (arm64 on the `win-arm64` channel), then
+  uploads the result. The final `release` job (ubuntu) needs both legs: it flattens their artifacts,
+  generates and verifies one `SHA256SUMS.txt`, and creates the GitHub Release. It fails before publishing
+  if either `Hypertree-win-Setup.exe` or `Hypertree-win-arm64-Setup.exe` is missing, if two artifacts share
+  a name, or if the checksum doesn't match. So a failed run means **no Release at all**, never a
+  half-populated one. A tag-triggered run's `headBranch` is the tag name (e.g. `v0.5.8`). A healthy run
+  takes about 3–5 minutes.
 - A Debug copy of Hypertree is often running from `src/Hypertree.App/bin/Debug/…` while the user tries
   things out, which locks the Debug output. Build in **Release** so the gate never collides with it, and
   never kill that process.
@@ -205,9 +209,11 @@ Then branch on the result:
     -q '.url, ("draft: " + (.isDraft|tostring)), (.assets[] | "  " + .name)'
   ```
 
-  `Hypertree-win-Setup.exe` and `SHA256SUMS.txt` must both be listed (`install.ps1` resolves the first and
-  verifies it against the second), as must `releases.win.json` and the `Hypertree-$VERSION-full.nupkg`
-  (what installed copies' Velopack update check reads). If any is missing, or the Release is a draft,
+  `Hypertree-win-Setup.exe`, `Hypertree-win-arm64-Setup.exe` and `SHA256SUMS.txt` must all be listed
+  (`install.ps1` resolves the Setup for the machine's architecture and verifies it against the manifest),
+  as must each channel's update feed: `releases.win.json` + `Hypertree-$VERSION-full.nupkg` (x64) and
+  `releases.win-arm64.json` + `Hypertree-$VERSION-win-arm64-full.nupkg` (ARM64). Those feeds are what
+  installed copies' Velopack update check reads. If any is missing, or the Release is a draft,
   report it as a problem — the run went green but installs or updates can't use this release.
 - **Any other exit** — the job failed or was cancelled. **Stop: this is a RELEASE BUILD FAILURE.** The tag
   is pushed but the job fails before its publish step, so **no GitHub Release was published**. Gather the
@@ -234,8 +240,8 @@ Print, plainly:
 - The local gate result (build clean, N tests passed).
 - The PR URL (merged) and the squash commit SHA that was tagged.
 - The Release workflow run URL and its outcome.
-- The GitHub Release URL and confirmation that `Hypertree-win-Setup.exe`, `SHA256SUMS.txt`,
-  `releases.win.json` and the full `.nupkg` are attached.
+- The GitHub Release URL and confirmation that both Setup.exe files, `SHA256SUMS.txt`, and both
+  channels' `releases.*.json` and full `.nupkg` are attached.
 - That local `main` is checked out and up to date, and that the branch `$BRANCH` still exists both
   locally and on the remote (this repo doesn't auto-delete merged branches).
 

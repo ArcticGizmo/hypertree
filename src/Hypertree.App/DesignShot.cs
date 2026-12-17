@@ -295,6 +295,15 @@ internal static class DesignShot
                                           onSave: (_, _) => { }, activator,
                                           new UpdateHooks(() => { }, () => { }, () => null));
         SaveCard(settings, Path.Combine(outDir, "card-settings.png"));
+        // Every page of the rail, not just the one it opens on.
+        foreach (string page in settings.PageKeys.ToList())
+        {
+            var paged = new SettingsWindow(new Settings.AppSettings(), startOnLogin: true,
+                                           onSave: (_, _) => { }, activator,
+                                           new UpdateHooks(() => { }, () => { }, () => null));
+            paged.ShowPage(page);
+            SaveCard(paged, Path.Combine(outDir, $"card-settings-{page}.png"));
+        }
 
         // The explorer-restart toast, in both states. Otherwise only reachable by killing explorer.exe.
         foreach (bool waiting in new[] { true, false })

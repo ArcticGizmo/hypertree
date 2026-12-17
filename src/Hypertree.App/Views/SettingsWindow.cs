@@ -1,11 +1,16 @@
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -28,16 +33,17 @@ namespace Hypertree.App.Views;
 internal sealed record UpdateHooks(Action Check, Action Install, Func<UpdateCheckResult?> Last);
 
 /// <summary>
-/// The settings window. A normal (focusable, opaque) window rendered in Fluent <b>dark</b> so it
-/// matches the board/palette look, summoned from the tray, the map's cog, or the command palette.
-/// Because a tray/hotkey process is a background process, it force-foregrounds on open via
-/// <see cref="IForegroundActivator"/> so it takes input immediately. There's no Save button — every edit
-/// applies and persists at once (see <see cref="ApplyLive"/>); closing the window (or Esc) just dismisses it.
+/// The settings window, laid out like ../perch's and ../shrike's: a navigation rail on the left (General,
+/// Appearance, Navigation, Shortcuts, About &amp; updates) and one page at a time on the right, each made of
+/// titled cards whose rows put the setting's name and explanation on the left and its control on the right.
+/// Rendered in Fluent <b>dark</b> to match the board/palette look, and summoned from the tray, the map's cog,
+/// or the command palette. Because a tray/hotkey process is a background process, it force-foregrounds on
+/// open via <see cref="IForegroundActivator"/> so it takes input immediately.
 ///
-/// Startup is the first option (a right-aligned toggle), the desktop label is a placement dropdown (Off,
-/// or a corner/edge to dock to), "show the board before moving" is a toggle, and every global hotkey can be
-/// rebound: click a chord and press the new combination. The navigation-flash timings are no longer
-/// configurable (fixed constants in <c>HudWindow</c>).
+/// There's no Save button — every edit applies and persists at once (see <see cref="ApplyLive"/>); closing
+/// the window (or Esc) just dismisses it. Every global hotkey can be rebound: click a chord and press the new
+/// combination. About shows what's running — version, architecture (flagging x64 emulation on ARM64), install
+/// type and update channel — next to the update controls.
 /// </summary>
 internal sealed class SettingsWindow : Window
 {
@@ -45,7 +51,15 @@ internal sealed class SettingsWindow : Window
     private static readonly IBrush Muted = Palette.MutedBrush;
     private static readonly IBrush Accent = Palette.AccentBrush;
     private static readonly IBrush Warn = new SolidColorBrush(Color.Parse("#F0B84E"));
+    private static readonly IBrush WindowBg = Palette.CardBgBrush;                       // #12161F
+    private static readonly IBrush RailBg = new SolidColorBrush(Color.Parse("#0D1017"));
+    private static readonly IBrush SurfaceBg = new SolidColorBrush(Color.Parse("#171D29")); // cards
+    private static readonly IBrush NavHover = new SolidColorBrush(Color.Parse("#161B26"));
+    private static readonly IBrush NavSelected = new SolidColorBrush(Color.Parse("#1B2331"));
+    private static readonly IBrush Stroke = Palette.StrokeBrush;
     private static readonly FontFamily Mono = new("Cascadia Code,Consolas,monospace");
+
+    private const double RailWidth = 188;
 
     private readonly IForegroundActivator _activator;
     private readonly Action<AppSettings, bool> _onSave;
@@ -69,13 +83,24 @@ internal sealed class SettingsWindow : Window
     private bool _ready;               // set once the ctor has built everything; gates live-apply against
                                        // any change event that fires while the controls are still wiring up
 
-    // Updates section: a status line, the check button, and an install button revealed only once a newer
-    // release has been found. The checking/downloading itself belongs to the app (one flow, one set of
-    // Windows notifications, whichever surface started it) — this window only drives it and mirrors it.
+    // Updates: a status line, the check button, and an install button revealed only once a newer release
+    // has been found. The checking/downloading itself belongs to the app (one flow, one set of Windows
+    // notifications, whichever surface started it) — this window only drives it and mirrors it.
     private readonly TextBlock _updateStatus;
     private readonly Button _checkUpdate;
     private readonly Button _installUpdate;
     private readonly UpdateHooks _updates;
+
+    // The shell: rail items and the pages they show. The About item carries a dot lit while an update waits.
+    private readonly Panel _pageHost = new();
+    private readonly Dictionary<string, Control> _pages = new();
+    private readonly List<(string Key, Button Item)> _navItems = new();
+    private readonly Ellipse _updateDot = new()
+    {
+        Width = 7, Height = 7, Fill = Palette.AccentBrush, VerticalAlignment = VerticalAlignment.Center,
+        IsVisible = false,
+    };
+    private string _currentPage = "";
 
     public SettingsWindow(AppSettings settings, bool startOnLogin,
                           Action<AppSettings, bool> onSave, IForegroundActivator activator,
@@ -91,13 +116,14 @@ internal sealed class SettingsWindow : Window
         try { Icon = DevChrome.AppWindowIcon(); } catch { }
         RequestedThemeVariant = ThemeVariant.Dark;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        // Fixed size; the options scroll inside (see below) once they outgrow the height. Sizing to content
-        // fought the explicit Width, and — now that there are enough options to run past a shorter screen —
-        // would overflow a window that can't be resized. 600 fits comfortably even on a 1080p/150% laptop.
-        CanResize = false;
-        Width = 720;
+        // Resizable with a floor; each page scrolls on its own once it outgrows the height. 600 tall fits
+        // comfortably even on a 1080p/150% laptop.
+        Width = 820;
         Height = 600;
-        Background = new SolidColorBrush(Color.Parse("#12161F"));
+        MinWidth = 680;
+        MinHeight = 440;
+        Background = WindowBg;
+        AddShellStyles();
 
         _startOnLogin = Toggle(startOnLogin);
         _taskbarLabelPlacement = LabelPlacementSelector(settings.TaskbarLabelPlacement);
@@ -110,22 +136,19 @@ internal sealed class SettingsWindow : Window
         _showChangelog = Toggle(settings.ShowChangelogOnUpdate);
         _hotkeyHint = new TextBlock
         {
-            Foreground = Muted, FontSize = 11, Margin = new Thickness(0, 6, 0, 0),
-            Text = "Click a shortcut, then press the new combination (needs a modifier). Esc cancels.",
+            Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+            Text = CaptureIdleHint,
         };
 
         _updateStatus = new TextBlock
         {
-            Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(24, 2, 0, 0),
-            Text = "Check whether a newer release of Hypertree is available. The result arrives as a Windows notification.",
+            Foreground = Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap,
+            Text = "Check whether a newer release of Hypertree is available. The result also arrives as a Windows notification.",
         };
-        _checkUpdate = new Button { Content = "Check for updates", HorizontalAlignment = HorizontalAlignment.Right };
+        _checkUpdate = new Button { Content = "Check for updates" };
         _checkUpdate.Click += (_, _) => _updates.Check();
-        _installUpdate = new Button
-        {
-            Content = "Download & install", HorizontalAlignment = HorizontalAlignment.Right, IsVisible = false,
-        };
+        _installUpdate = new Button { Content = "Download & install", IsVisible = false };
+        _installUpdate.Classes.Add("accent");
         _installUpdate.Click += (_, _) => _updates.Install();
 
         // No Save/Cancel — each control applies (and persists) the moment it changes; see ApplyLive.
@@ -136,92 +159,13 @@ internal sealed class SettingsWindow : Window
         _mapStyle.SelectionChanged += (_, _) => ApplyLive();
         _taskbarLabelPlacement.SelectionChanged += (_, _) => ApplyLive();
 
-        var options = new StackPanel
-        {
-            Spacing = 10,
-            Children =
-            {
-                    Title2("Startup"),
-                    ToggleRow("Start Hypertree when I log in", _startOnLogin),
+        // The sweep direction only means something while the animation plays.
+        _sweepFromLeadingEdge.IsEnabled = _animateNavigation.IsChecked ?? true;
+        _animateNavigation.IsCheckedChanged += (_, _) =>
+            _sweepFromLeadingEdge.IsEnabled = _animateNavigation.IsChecked ?? false;
 
-                    Divider(),
-                    Title2("Desktop label"),
-                    SelectRow("Show the current desktop name", _taskbarLabelPlacement),
-                    Hint("A small pill naming the desktop you're on, docked to the corner or edge you pick "
-                         + "(“Bottom center” sits over the taskbar). It fades out while the cursor is near "
-                         + "so what's underneath stays clickable. Choose “Off” to hide it."),
-
-                    Divider(),
-                    Title2("Switcher"),
-                    ToggleRow("Show the floating branch switcher", _showSwitcher),
-                    Hint("A draggable panel (top-right by default) listing every branch in map order with the "
-                         + "desktop a click would land on — click a name to jump there, or the desktop chip to "
-                         + "pick a different one. Click its header, or press the switcher shortcut, to collapse "
-                         + "it to a logo bubble."),
-
-                    Divider(),
-                    Title2("Appearance"),
-                    SelectRow("Map style", _mapStyle),
-                    Hint("How every board is drawn — the flash, the map, previews and the move flow. "
-                         + "“Board” is the screen-tile view, “Metro” a transit diagram (coloured lines and "
-                         + "stations), “ASCII” a monospace terminal look. Cycle it with “v” on the map."),
-
-                    Divider(),
-                    Title2("Navigation"),
-                    ToggleRow("Show the board before diving or surfacing", _displayBeforeMoving),
-                    Hint("The first dive or surface (up/down between branches) only brings the board up so you "
-                         + "can see where you are — keep the modifiers held and press again to move. Moving "
-                         + "left/right within a row goes straight away."),
-                    ToggleRow("Animate navigation moves", _animateNavigation),
-                    Hint("Sweeps a soft gradient across in the direction you moved, echoing the traditional "
-                         + "desktop-switch animation. Follows the Windows “Show animations” setting — "
-                         + "with that off, no animation plays."),
-                    ToggleRow("Sweep from the leading edge", _sweepFromLeadingEdge),
-                    Hint("The wipe begins on the side you move toward and sweeps away across the screen. "
-                         + "Turn off to have it begin on the opposite side and sweep toward where you're heading."),
-
-                    Divider(),
-                    Title2("Monitors"),
-                    ToggleRow("Restore my window layout automatically", _autoRestoreMonitorLayout),
-                    Hint("When you reconnect a monitor setup Hypertree has seen before, it puts your windows "
-                         + "back where they were without asking. Leave off to get a notification you click to "
-                         + "restore instead."),
-
-                    Divider(),
-                    Title2("Hotkeys"),
-                    HotkeyRows(),
-                    _hotkeyHint,
-
-                    Divider(),
-                    Title2("Changelog"),
-                    ToggleRow("Show what's new after an update", _showChangelog),
-                    ChangelogRow(),
-
-                    Divider(),
-                    Title2("Updates"),
-                    UpdatesRow(),
-
-                    new TextBlock
-                    {
-                        Text = "Changes apply and save automatically. Press Esc to close.",
-                        Foreground = Muted, FontSize = 11, Margin = new Thickness(0, 14, 0, 2),
-                    },
-            },
-        };
-
-        // The options can outgrow the fixed-height window, so they scroll. There's no pinned button row —
-        // changes apply immediately, so there's nothing to confirm.
-        Content = new Border
-        {
-            Padding = new Thickness(22),
-            Child = new ScrollViewer
-            {
-                Content = options,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(0, 0, 8, 0), // keep the scrollbar off the option rows
-            },
-        };
+        Content = BuildShell();
+        SelectPage("general");
 
         // Tunnel so we intercept the chord before anything else swallows it (and Esc-to-close, since there's
         // no Cancel button to carry IsCancel).
@@ -231,6 +175,403 @@ internal sealed class SettingsWindow : Window
         if (_updates.Last() is { } last) OnUpdateResult(last);
         _ready = true;
     }
+
+    // ── Shell ───────────────────────────────────────────────────────────────────────
+
+    private Control BuildShell()
+    {
+        var nav = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+        AddPage(nav, "general", "General", BuildGeneralPage);
+        AddPage(nav, "appearance", "Appearance", BuildAppearancePage);
+        AddPage(nav, "navigation", "Navigation", BuildNavigationPage);
+        AddPage(nav, "shortcuts", "Shortcuts", BuildShortcutsPage);
+        AddPage(nav, "about", new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { new TextBlock { Text = "About & updates", VerticalAlignment = VerticalAlignment.Center }, _updateDot },
+        }, BuildAboutPage);
+
+        var brand = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 9, Margin = new Thickness(18, 18, 16, 14),
+        };
+        if (LoadIcon() is { } icon)
+            brand.Children.Add(new Image { Source = icon, Width = 22, Height = 22, VerticalAlignment = VerticalAlignment.Center });
+        brand.Children.Add(new TextBlock
+        {
+            Text = "Settings", Foreground = Ink, FontSize = 15, FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        // Version + architecture, so "which build is this?" is answered from any page; the detail is on About.
+        var footer = new StackPanel
+        {
+            Margin = new Thickness(18, 10, 16, 14), Spacing = 3,
+            Children =
+            {
+                new TextBlock { Text = $"v{AppVersion} · {ArchSummary()}", Foreground = Muted, FontSize = 11 },
+                new TextBlock { Text = "Changes save automatically.", Foreground = Muted, FontSize = 11, Opacity = 0.75 },
+            },
+        };
+
+        var rail = new DockPanel();
+        DockPanel.SetDock(brand, Dock.Top);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        rail.Children.Add(brand);
+        rail.Children.Add(footer);
+        rail.Children.Add(new ScrollViewer { Content = nav, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+
+        var railHost = new Border
+        {
+            Width = RailWidth, Background = RailBg,
+            BorderBrush = Stroke, BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = rail,
+        };
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        Grid.SetColumn(railHost, 0);
+        Grid.SetColumn(_pageHost, 1);
+        grid.Children.Add(railHost);
+        grid.Children.Add(_pageHost);
+        return grid;
+    }
+
+    private void AddPage(StackPanel nav, string key, object title, Action<StackPanel> build)
+    {
+        var content = new StackPanel { Spacing = 6, Margin = new Thickness(28, 22, 28, 24) };
+        build(content);
+        var page = new ScrollViewer
+        {
+            Content = content, IsVisible = false,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        _pages[key] = page;
+        _pageHost.Children.Add(page);
+
+        var item = new Button { Content = title };
+        item.Classes.Add("nav");
+        item.Click += (_, _) => SelectPage(key);
+        nav.Children.Add(item);
+        _navItems.Add((key, item));
+    }
+
+    /// <summary>The page keys in rail order (the design-shot harness renders each).</summary>
+    internal IEnumerable<string> PageKeys => _navItems.Select(n => n.Key);
+
+    /// <summary>Show a page by key: "general", "appearance", "navigation", "shortcuts" or "about".</summary>
+    internal void ShowPage(string key) => SelectPage(key);
+
+    private void SelectPage(string key)
+    {
+        if (!_pages.ContainsKey(key)) return;
+        // Leaving Shortcuts mid-capture would leave a button reading "Press keys…" with no visible hint.
+        if (key != _currentPage && _capturing is HotkeyCommand c) { RestoreLabel(c); EndCapture(reset: true); }
+        _currentPage = key;
+        foreach (var (k, page) in _pages) page.IsVisible = k == key;
+        foreach (var (k, item) in _navItems) item.Classes.Set("selected", k == key);
+    }
+
+    // The rail items and the accent button are styled through the template (Fluent paints a Button's
+    // background on its ContentPresenter, so a plain Background setter loses to :pointerover).
+    private void AddShellStyles()
+    {
+        // Fluent's dark ToggleSwitch fills "on" with the system accent, which here is a grey barely apart from
+        // "off". Point its "on" brushes at Hypertree's blue so a toggle's state reads at a glance.
+        var accentHover = new SolidColorBrush(Color.Parse("#8DBBFF"));
+        Resources["ToggleSwitchFillOn"] = Accent;
+        Resources["ToggleSwitchFillOnPointerOver"] = accentHover;
+        Resources["ToggleSwitchFillOnPressed"] = accentHover;
+        Resources["ToggleSwitchStrokeOn"] = Accent;
+        Resources["ToggleSwitchKnobFillOn"] = WindowBg;
+        Resources["ToggleSwitchKnobFillOnPointerOver"] = WindowBg;
+        Resources["ToggleSwitchKnobFillOnPressed"] = WindowBg;
+
+        Styles.Add(new Style(x => x.OfType<Button>().Class("nav"))
+        {
+            Setters =
+            {
+                new Setter(BackgroundProperty, Brushes.Transparent),
+                new Setter(ForegroundProperty, Muted),
+                new Setter(HorizontalAlignmentProperty, HorizontalAlignment.Stretch),
+                new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Left),
+                new Setter(VerticalContentAlignmentProperty, VerticalAlignment.Center),
+                new Setter(HeightProperty, 40d),
+                new Setter(PaddingProperty, new Thickness(15, 0, 10, 0)),
+                new Setter(CornerRadiusProperty, new CornerRadius(0)),
+                new Setter(BorderThicknessProperty, new Thickness(3, 0, 0, 0)),
+                new Setter(BorderBrushProperty, Brushes.Transparent),
+                new Setter(FontSizeProperty, 13d),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("nav").Class(":pointerover").Template().OfType<ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(ContentPresenter.BackgroundProperty, NavHover),
+                new Setter(ContentPresenter.BorderBrushProperty, Brushes.Transparent),
+                new Setter(ContentPresenter.ForegroundProperty, Ink),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("nav").Class(":pressed").Template().OfType<ContentPresenter>())
+        {
+            Setters = { new Setter(ContentPresenter.BackgroundProperty, NavSelected) },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("nav").Class("selected").Template().OfType<ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(ContentPresenter.BackgroundProperty, NavSelected),
+                new Setter(ContentPresenter.BorderBrushProperty, Accent),
+                new Setter(ContentPresenter.ForegroundProperty, Ink),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("accent").Template().OfType<ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(ContentPresenter.BackgroundProperty, Accent),
+                new Setter(ContentPresenter.ForegroundProperty, WindowBg),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("accent").Class(":pointerover").Template().OfType<ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(ContentPresenter.BackgroundProperty, new SolidColorBrush(Color.Parse("#8DBBFF"))),
+                new Setter(ContentPresenter.ForegroundProperty, WindowBg),
+            },
+        });
+    }
+
+    // ── Pages ───────────────────────────────────────────────────────────────────────
+
+    private void BuildGeneralPage(StackPanel page)
+    {
+        page.Children.Add(PageTitle("General", "How Hypertree starts and looks after your windows."));
+
+        page.Children.Add(Section("Startup"));
+        page.Children.Add(Card(
+            Row("Start Hypertree when I log in", null, _startOnLogin)));
+
+        page.Children.Add(Section("Monitors"));
+        page.Children.Add(Card(
+            Row("Restore my window layout automatically",
+                "When you reconnect a monitor setup Hypertree has seen before, it puts your windows back where "
+                + "they were without asking. Leave off to get a notification you click to restore instead.",
+                _autoRestoreMonitorLayout)));
+    }
+
+    private void BuildAppearancePage(StackPanel page)
+    {
+        page.Children.Add(PageTitle("Appearance", "How the map and the on-screen helpers are drawn."));
+
+        page.Children.Add(Section("Map"));
+        page.Children.Add(Card(
+            Row("Map style",
+                "How every board is drawn — the flash, the map, previews and the move flow. “Board” is the "
+                + "screen-tile view, “Metro” a transit diagram, “ASCII” a monospace terminal look. Cycle it "
+                + "with “v” on the map.",
+                _mapStyle)));
+
+        page.Children.Add(Section("On screen"));
+        page.Children.Add(Card(
+            Row("Desktop name pill",
+                "A small pill naming the desktop you're on, docked where you pick (“Bottom center” sits over "
+                + "the taskbar). It fades while the cursor is near so what's underneath stays clickable.",
+                _taskbarLabelPlacement),
+            Row("Floating branch switcher",
+                "A draggable panel listing every branch in map order with the desktop a click would land on. "
+                + "Click its header, or press the switcher shortcut, to collapse it to a logo bubble.",
+                _showSwitcher)));
+    }
+
+    private void BuildNavigationPage(StackPanel page)
+    {
+        page.Children.Add(PageTitle("Navigation", "What happens when you move between desktops and branches."));
+
+        page.Children.Add(Section("Moving"));
+        page.Children.Add(Card(
+            Row("Show the board before diving or surfacing",
+                "The first dive or surface (up/down between branches) only brings the board up so you can see "
+                + "where you are; keep the modifiers held and press again to move. Left/right within a row "
+                + "goes straight away.",
+                _displayBeforeMoving)));
+
+        page.Children.Add(Section("Animation"));
+        page.Children.Add(Card(
+            Row("Animate navigation moves",
+                "Sweeps a soft gradient across in the direction you moved. Follows the Windows “Show "
+                + "animations” setting: with that off, no animation plays.",
+                _animateNavigation),
+            Row("Sweep from the leading edge",
+                "The wipe begins on the side you move toward. Turn off to have it begin on the opposite side "
+                + "and sweep toward where you're heading.",
+                _sweepFromLeadingEdge)));
+    }
+
+    // The hotkeys, grouped so the list reads as a few short cards rather than one long one. Any command not
+    // named in a group (a future addition) still gets a row, in "More".
+    private static readonly (string Title, HotkeyCommand[] Commands)[] HotkeyGroups =
+    {
+        ("Moving around", new[] { HotkeyCommand.Dive, HotkeyCommand.Surface, HotkeyCommand.MoveLeft, HotkeyCommand.MoveRight }),
+        ("History", new[] { HotkeyCommand.UndoNav, HotkeyCommand.RedoNav, HotkeyCommand.ToggleNav }),
+        ("Opening things", new[] { HotkeyCommand.Peek, HotkeyCommand.OpenMap, HotkeyCommand.CommandPalette,
+                                   HotkeyCommand.AppLauncher, HotkeyCommand.MoveWindows, HotkeyCommand.ToggleSwitcher }),
+    };
+
+    private void BuildShortcutsPage(StackPanel page)
+    {
+        page.Children.Add(PageTitle("Shortcuts", "Global hotkeys. Click a shortcut, then press the new combination."));
+
+        var placed = new HashSet<HotkeyCommand>();
+        var groups = new List<(string Title, List<HotkeyCommand> Commands)>();
+        foreach (var (title, commands) in HotkeyGroups)
+        {
+            var present = commands.Where(c => Hotkeys.Order.Contains(c)).ToList();
+            placed.UnionWith(present);
+            if (present.Count > 0) groups.Add((title, present));
+        }
+        var rest = Hotkeys.Order.Where(c => !placed.Contains(c)).ToList();
+        if (rest.Count > 0) groups.Add(("More", rest));
+
+        foreach (var (title, commands) in groups)
+        {
+            page.Children.Add(Section(title));
+            page.Children.Add(Card(commands.Select(HotkeyRow).ToArray()));
+        }
+
+        var reset = new Button { Content = "Reset to defaults", VerticalAlignment = VerticalAlignment.Top };
+        reset.Click += (_, _) => ResetHotkeys();
+        var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 12, 0, 0) };
+        _hotkeyHint.Margin = new Thickness(2, 0, 16, 0);
+        _hotkeyHint.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_hotkeyHint, 0);
+        Grid.SetColumn(reset, 1);
+        footer.Children.Add(_hotkeyHint);
+        footer.Children.Add(reset);
+        page.Children.Add(footer);
+    }
+
+    private Control HotkeyRow(HotkeyCommand cmd)
+    {
+        var button = new Button
+        {
+            Content = _chords[cmd].Display(),
+            FontFamily = Mono, FontSize = 12, FontWeight = FontWeight.Normal, MinWidth = 170,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+        };
+        button.Click += (_, _) => BeginCapture(cmd);
+        _chordButtons[cmd] = button;
+        return Row(Hotkeys.DisplayName(cmd), null, button, compact: true);
+    }
+
+    private void BuildAboutPage(StackPanel page)
+    {
+        // Identity header: icon, name, version, and the one-line build summary (selectable for bug reports).
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(0, 0, 0, 6) };
+        if (LoadIcon() is { } icon)
+            header.Children.Add(new Image { Source = icon, Width = 44, Height = 44, VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center, Spacing = 2,
+            Children =
+            {
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = "Hypertree", Foreground = Accent, FontSize = 22, FontWeight = FontWeight.SemiBold },
+                        new TextBlock { Text = $"v{AppVersion}", Foreground = Muted, FontSize = 13, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) },
+                    },
+                },
+                new TextBlock { Text = "A tree of virtual desktops you can dive, surface and move through.", Foreground = Muted, FontSize = 12 },
+            },
+        });
+        page.Children.Add(header);
+
+        // What's running. Architecture and channel are the two that matter on Windows on ARM: an x64 copy on an
+        // ARM64 PC runs under emulation and follows the x64 ("win") feed, invisible anywhere else in the app.
+        page.Children.Add(Section("This build"));
+        var copy = new Button { Content = "Copy details", Margin = new Thickness(0, 0, 0, 0) };
+        copy.Click += async (_, _) => await CopyBuildDetailsAsync(copy);
+        var buildRows = new List<Control>
+        {
+            InfoRow("Version", $"v{AppVersion}"),
+            InfoRow("Architecture", InstallInfo.Platform),
+            InfoRow("Update channel", InstallInfo.Channel ?? "None (not installed)"),
+            InfoRow("Installed as", InstallLabel(InstallInfo.Install)),
+        };
+        if (InstallInfo.IsEmulated)
+            buildRows.Add(Note(
+                "This PC is ARM64, but this copy is the x64 build running under emulation, and it keeps updating "
+                + "to x64. To move to the native ARM64 build, exit Hypertree and re-run the install one-liner, "
+                + "answering Yes when it offers to overwrite. Your branches and settings are kept.", Warn));
+        buildRows.Add(ActionRow(copy));
+        page.Children.Add(Card(buildRows.ToArray()));
+
+        page.Children.Add(Section("Updates"));
+        // Status and buttons share one block: a hairline between a sentence and the buttons it describes reads
+        // as two unrelated rows.
+        page.Children.Add(Card(new StackPanel
+        {
+            Children = { Padded(_updateStatus), ActionRow(_checkUpdate, _installUpdate) },
+        }));
+
+        page.Children.Add(Section("What's new"));
+        var view = new Button { Content = "View changelog" };
+        view.Click += (_, _) => OpenFullChangelog();
+        page.Children.Add(Card(
+            Row("Show what's new after an update",
+                "Pop a “what’s new” window listing the releases since the version you were last on.",
+                _showChangelog),
+            Row("Full changelog", "Everything Hypertree can do, newest first.", view)));
+
+        page.Children.Add(Section("Links"));
+        var repo = new Button { Content = "GitHub repository" };
+        repo.Click += (_, _) => OpenUrl(UpdateChecker.DefaultRepoUrl);
+        var issue = new Button { Content = "Report an issue" };
+        issue.Click += (_, _) => OpenUrl(UpdateChecker.DefaultRepoUrl + "/issues");
+        page.Children.Add(Card(ActionRow(repo, issue)));
+    }
+
+    private static string InstallLabel(BuildInstall install) => install switch
+    {
+        BuildInstall.Installed => "Installed (updates itself)",
+        BuildInstall.Portable => "Portable (update by replacing it)",
+        _ => "Not installed (dev build)",
+    };
+
+    // "ARM64", or "x64 (emulated)" — the short form for the rail footer.
+    private static string ArchSummary()
+    {
+        var process = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
+        return InstallInfo.IsEmulated ? $"{BuildIdentity.ArchName(process)} (emulated)" : BuildIdentity.ArchName(process);
+    }
+
+    private async Task CopyBuildDetailsAsync(Button button)
+    {
+        string text = $"Hypertree v{AppVersion} · {InstallInfo.Identity}";
+        try
+        {
+            if (GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(text);
+                button.Content = "Copied";
+                DispatcherTimer.RunOnce(() => button.Content = "Copy details", TimeSpan.FromSeconds(2));
+            }
+        }
+        catch { /* clipboard busy (another app holds it) — the values are on screen regardless */ }
+    }
+
+    private static void OpenUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { /* no browser registered — nothing useful to do from a settings button */ }
+    }
+
+    // ── Live apply ──────────────────────────────────────────────────────────────────
 
     // Build the settings from the current control state — the rebound chords overlaid on the defaults (like
     // ResolveHotkeys), plus the fields this window doesn't edit, carried through untouched.
@@ -275,44 +616,7 @@ internal sealed class SettingsWindow : Window
 
     // ── Hotkey rebinding ────────────────────────────────────────────────────────────
 
-    private Control HotkeyRows()
-    {
-        var rows = new StackPanel { Spacing = 4 };
-        foreach (HotkeyCommand cmd in Hotkeys.Order)
-        {
-            HotkeyCommand c = cmd; // capture per iteration
-            var button = new Button
-            {
-                Content = _chords[c].Display(),
-                FontFamily = Mono, FontSize = 12, MinWidth = 170,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-            };
-            button.Click += (_, _) => BeginCapture(c);
-            _chordButtons[c] = button;
-
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            var label = new TextBlock
-            {
-                Text = Hotkeys.DisplayName(c), Foreground = Ink, FontSize = 12,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Grid.SetColumn(label, 0);
-            Grid.SetColumn(button, 1);
-            grid.Children.Add(label);
-            grid.Children.Add(button);
-            rows.Children.Add(grid);
-        }
-
-        var reset = new Button
-        {
-            Content = "Reset to defaults", FontSize = 11,
-            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0),
-        };
-        reset.Click += (_, _) => ResetHotkeys();
-        rows.Children.Add(reset);
-        return rows;
-    }
+    private const string CaptureIdleHint = "Shortcuts need a modifier (Ctrl, Alt, Shift or Win). Esc cancels a capture.";
 
     private void BeginCapture(HotkeyCommand cmd)
     {
@@ -320,7 +624,7 @@ internal sealed class SettingsWindow : Window
         if (_capturing is HotkeyCommand prev && prev != cmd) RestoreLabel(prev);
         _capturing = cmd;
         _chordButtons[cmd].Content = "Press keys…";
-        SetHint("Press the new combination (needs a modifier). Esc cancels.", Warn);
+        SetHint($"Press the new combination for “{Hotkeys.DisplayName(cmd)}”. Esc cancels.", Warn);
     }
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
@@ -380,7 +684,7 @@ internal sealed class SettingsWindow : Window
     private void EndCapture(bool reset)
     {
         _capturing = null;
-        if (reset) SetHint("Click a shortcut, then press the new combination (needs a modifier). Esc cancels.", Muted);
+        if (reset) SetHint(CaptureIdleHint, Muted);
     }
 
     private void SetHint(string text, IBrush colour)
@@ -424,27 +728,13 @@ internal sealed class SettingsWindow : Window
     {
         if (TryGetPlatformHandle() is { } handle) _activator.ForceForeground(handle.Handle);
         Activate();
-        Dispatcher.UIThread.Post(() => (_startOnLogin as Control)?.Focus());
+        Dispatcher.UIThread.Post(() => _navItems.FirstOrDefault(n => n.Key == _currentPage).Item?.Focus());
     }
 
     // ── Changelog ────────────────────────────────────────────────────────────────────
 
-    // A caption and a "View changelog" button that pops the whole file in the same window the post-update
-    // "what's new" uses (without the suppress button — this is a deliberate look, not an interruption).
-    private Control ChangelogRow()
-    {
-        var caption = new TextBlock
-        {
-            Text = "Pop a “what’s new” window listing the releases since the version you were last on.",
-            Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(24, 2, 0, 0),
-        };
-        var view = new Button { Content = "View changelog", HorizontalAlignment = HorizontalAlignment.Right };
-        view.Click += (_, _) => OpenFullChangelog();
-
-        return new StackPanel { Spacing = 6, Children = { caption, view } };
-    }
-
+    // Pops the whole file in the same window the post-update "what's new" uses (without the suppress
+    // button — this is a deliberate look, not an interruption).
     private void OpenFullChangelog()
     {
         string? markdown = ChangelogMarkdown.LoadEmbedded();
@@ -462,36 +752,28 @@ internal sealed class SettingsWindow : Window
     }
 
     // ── Updates ────────────────────────────────────────────────────────────────────
-
-    // A status caption plus the check button, with a "Download & install" button that appears only once a
-    // newer release has been found. The buttons drive the app's shared update flow (so a check from here
-    // raises the same Windows notifications as one from the tray or the palette); the caption below them
-    // mirrors it, because a window you deliberately opened is a fine place to read the detail.
-    private Control UpdatesRow()
-    {
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { _installUpdate, _checkUpdate },
-        };
-        return new StackPanel { Spacing = 6, Children = { _updateStatus, buttons } };
-    }
+    // The buttons drive the app's shared update flow (so a check from here raises the same Windows
+    // notifications as one from the tray or the palette); the status line mirrors it, because a window you
+    // deliberately opened is a fine place to read the detail. The rail's About item shows a dot while a found
+    // update waits to be installed.
 
     /// <summary>A check has started — from here or from any other surface.</summary>
     public void OnUpdateCheckStarted()
     {
         _checkUpdate.IsEnabled = false;
         _installUpdate.IsVisible = false;
+        _updateDot.IsVisible = false;
         SetUpdateStatus("Checking for updates…", Muted);
     }
 
     /// <summary>A check finished: reveal the install button when there's something to install.</summary>
     public void OnUpdateResult(UpdateCheckResult result)
     {
+        bool available = result.Availability == UpdateAvailability.Available;
         _checkUpdate.IsEnabled = true;
         _installUpdate.IsEnabled = true;
-        _installUpdate.IsVisible = result.Availability == UpdateAvailability.Available;
+        _installUpdate.IsVisible = available;
+        _updateDot.IsVisible = available;
 
         switch (result.Availability)
         {
@@ -499,7 +781,7 @@ internal sealed class SettingsWindow : Window
                 SetUpdateStatus($"Update available: v{result.AvailableVersion} (you have v{result.CurrentVersion}).", Accent);
                 break;
             case UpdateAvailability.UpToDate:
-                SetUpdateStatus($"You’re up to date — v{result.CurrentVersion} is the latest release.", Muted);
+                SetUpdateStatus($"You’re up to date — v{result.CurrentVersion} is the latest release.", Ink);
                 break;
             case UpdateAvailability.NotApplicable:
                 SetUpdateStatus("Update checks only run in an installed build — this looks like a dev build. Install Hypertree from a GitHub release and it’ll check automatically.", Muted);
@@ -524,6 +806,7 @@ internal sealed class SettingsWindow : Window
         _checkUpdate.IsEnabled = true;
         _installUpdate.IsEnabled = true;
         _installUpdate.IsVisible = false;
+        _updateDot.IsVisible = false;
         SetUpdateStatus("Update failed — the download or install didn’t complete. Try again.", Warn);
     }
 
@@ -535,16 +818,30 @@ internal sealed class SettingsWindow : Window
 
     // ── Layout helpers ───────────────────────────────────────────────────────────────
 
+    // The product version, read from the assembly (set by <Version> in the csproj), minus any "+commit".
+    private static string AppVersion =>
+        (System.Reflection.Assembly.GetExecutingAssembly()
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            is [System.Reflection.AssemblyInformationalVersionAttribute attr, ..]
+            ? attr.InformationalVersion.Split('+')[0]
+            : "0.0.0");
+
+    private static Bitmap? LoadIcon()
+    {
+        try { return new Bitmap(AssetLoader.Open(new Uri("avares://hypertree/Assets/icon.png"))); }
+        catch { return null; }
+    }
+
     private static ToggleSwitch Toggle(bool value) => new()
     {
-        IsChecked = value, HorizontalAlignment = HorizontalAlignment.Right,
+        IsChecked = value, OnContent = null, OffContent = null, MinWidth = 0,
     };
 
     // The map-style dropdown. Item order matches the MapStyle enum (Board, Metro, ASCII), so the selected
-    // index is the enum value — see SnapshotSettings.
+    // index is the enum value — see CurrentSettings.
     private static ComboBox MapStyleSelector(MapStyle style) => new()
     {
-        HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 132,
+        MinWidth = 150,
         ItemsSource = new[] { "Board", "Metro", "ASCII" },
         SelectedIndex = (int)style,
     };
@@ -553,7 +850,7 @@ internal sealed class SettingsWindow : Window
     // corners/edges), so the selected index is the enum value — read back in CurrentSettings.
     private static ComboBox LabelPlacementSelector(LabelPlacement placement) => new()
     {
-        HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 132,
+        MinWidth = 150,
         ItemsSource = new[]
         {
             "Off", "Top left", "Top center", "Top right", "Bottom left", "Bottom center", "Bottom right",
@@ -561,13 +858,54 @@ internal sealed class SettingsWindow : Window
         SelectedIndex = (int)placement,
     };
 
-    // A label on the left, its selector pinned right — the ToggleRow shape for a non-toggle control.
-    private static Control SelectRow(string label, Control control)
+    private static Control PageTitle(string title, string subtitle) => new StackPanel
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(24, 0, 0, 0) };
-        var text = new TextBlock
+        Spacing = 3, Margin = new Thickness(0, 0, 0, 4),
+        Children =
         {
-            Text = label, Foreground = Ink, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+            new TextBlock { Text = title, Foreground = Ink, FontSize = 20, FontWeight = FontWeight.SemiBold },
+            new TextBlock { Text = subtitle, Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap },
+        },
+    };
+
+    private static Control Section(string text) => new TextBlock
+    {
+        Text = text.ToUpperInvariant(), Foreground = Accent, FontSize = 11, FontWeight = FontWeight.SemiBold,
+        LetterSpacing = 0.6, Margin = new Thickness(2, 14, 0, 2),
+    };
+
+    // A rounded card holding rows, with a hairline between each.
+    private static Control Card(params Control[] rows)
+    {
+        var stack = new StackPanel();
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (i > 0) stack.Children.Add(new Border { Height = 1, Background = Stroke });
+            stack.Children.Add(rows[i]);
+        }
+        return new Border
+        {
+            Background = SurfaceBg, BorderBrush = Stroke, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), ClipToBounds = true, Child = stack,
+        };
+    }
+
+    // A setting: name (and an optional explanation under it) on the left, its control on the right.
+    private static Control Row(string label, string? hint, Control control, bool compact = false)
+    {
+        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = label, Foreground = Ink, FontSize = 13, TextWrapping = TextWrapping.Wrap });
+        if (hint is not null)
+            text.Children.Add(new TextBlock { Text = hint, Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap });
+
+        control.VerticalAlignment = VerticalAlignment.Center;
+        control.HorizontalAlignment = HorizontalAlignment.Right;
+        control.Margin = new Thickness(20, 0, 0, 0);
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = compact ? new Thickness(16, 7, 12, 7) : new Thickness(16, 12, 14, 12),
         };
         Grid.SetColumn(text, 0);
         Grid.SetColumn(control, 1);
@@ -576,35 +914,40 @@ internal sealed class SettingsWindow : Window
         return grid;
     }
 
-    // A label on the left, its toggle pinned right — the shared shape for the on/off options.
-    private static Control ToggleRow(string label, ToggleSwitch toggle)
+    // A read-only fact: name on the left, a selectable value on the right (so it can be copied piecemeal).
+    private static Control InfoRow(string label, string value)
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(24, 0, 0, 0) };
-        var text = new TextBlock
+        var name = new TextBlock { Text = label, Foreground = Muted, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var val = new SelectableTextBlock
         {
-            Text = label, Foreground = Ink, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+            Text = value, Foreground = Ink, FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap,
         };
-        Grid.SetColumn(text, 0);
-        Grid.SetColumn(toggle, 1);
-        grid.Children.Add(text);
-        grid.Children.Add(toggle);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("140,*"), Margin = new Thickness(16, 9, 14, 9) };
+        Grid.SetColumn(name, 0);
+        Grid.SetColumn(val, 1);
+        grid.Children.Add(name);
+        grid.Children.Add(val);
         return grid;
     }
 
-    // The explanatory line under a toggle, indented to sit with the option it belongs to.
-    private static Control Hint(string text) => new TextBlock
+    private static Control Note(string text, IBrush colour) => new TextBlock
     {
-        Text = text, Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(24, -4, 90, 0),
+        Text = text, Foreground = colour, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(16, 10, 14, 10),
     };
 
-    private static Control Title2(string text) => new TextBlock
+    private static Control Padded(Control child)
     {
-        Text = text, Foreground = Accent, FontWeight = FontWeight.Bold, FontSize = 13,
-    };
+        child.Margin = new Thickness(16, 12, 14, 4);
+        return child;
+    }
 
-    private static Control Divider() => new Border
+    // Buttons in a row at the left of a card, after its text.
+    private static Control ActionRow(params Button[] buttons)
     {
-        Height = 1, Background = new SolidColorBrush(Color.Parse("#2A3444")), Margin = new Thickness(0, 8),
-    };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(16, 10, 14, 12) };
+        foreach (var b in buttons) row.Children.Add(b);
+        return row;
+    }
 }
