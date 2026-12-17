@@ -273,6 +273,13 @@ public sealed class VirtualDesktopController : IDesktopController
         return result;
     });
 
+    public DesktopId? DesktopOf(nint hwnd) => hwnd == 0 || !IsWindow(hwnd) ? null : Use(s =>
+    {
+        int hr = s.PublicVdm.GetWindowDesktopId(hwnd, out Guid g);
+        ThrowIfShellGone(hr); // a dead shell is retried by Use, not mistaken for "no desktop"
+        return hr == 0 && g != Guid.Empty ? new DesktopId(g) : (DesktopId?)null;
+    });
+
     // ForceForeground's SW_SHOW leaves a minimised window minimised, and activating an iconic window just
     // focuses its taskbar button — so restore it first or the user lands on nothing.
     public void ActivateWindow(nint hwnd)

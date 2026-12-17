@@ -70,6 +70,7 @@ public sealed partial class App
     {
         _taskbarLabel?.Repin();
         _switcher?.Repin();
+        _portals?.Repin();
         _stage?.Repin();
         try { _model?.AnchorToCurrent(); }
         catch (ShellUnavailableException) { /* gone again already; the next reconnect re-runs this */ }

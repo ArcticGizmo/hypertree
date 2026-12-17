@@ -132,6 +132,7 @@ public class DesktopPollTests
         public IReadOnlyList<WindowInfo> WindowsElsewhere() => Array.Empty<WindowInfo>();
         public IReadOnlyList<WindowInfo> AllWindows() => Array.Empty<WindowInfo>();
         public void ActivateWindow(nint hwnd) { }
+        public DesktopId? DesktopOf(nint hwnd) => null;
         public void SwitchTo(DesktopId id) => Now = id;
         public DesktopId Create(string name) => throw new NotSupportedException();
         public void Rename(DesktopId id, string name) { }

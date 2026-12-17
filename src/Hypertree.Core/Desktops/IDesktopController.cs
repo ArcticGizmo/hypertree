@@ -87,6 +87,13 @@ public interface IDesktopController
     /// </summary>
     void ActivateWindow(nint hwnd);
 
+    /// <summary>
+    /// The desktop <paramref name="hwnd"/> sits on, or null when it has none of its own — pinned to every
+    /// desktop, not yet assigned, or no longer a window. Portals use it to jump to (and borrow from) their
+    /// source's desktop.
+    /// </summary>
+    DesktopId? DesktopOf(nint hwnd);
+
     /// <summary>Switch the whole monitor array to <paramref name="id"/>. No-op if already there. Also
     /// hands the foreground to a window on the destination, the way the OS's own switcher does — a bare
     /// desktop switch leaves the previous desktop's focused window as an unreachable, cloaked foreground

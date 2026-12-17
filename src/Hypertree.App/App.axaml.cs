@@ -232,8 +232,9 @@ public sealed partial class App : Application
         };
         // Park the taskbar pill while the overlay is up (the map already shows where you are) — this also
         // removes the topmost-z fight that made the pill flash in/out when a dialog opened.
-        _stage.Shown += () => { _taskbarLabel?.SetSuppressed(true); _switcher?.SetSuppressed(true); };
-        _stage.Hidden += () => { _taskbarLabel?.SetSuppressed(false); _switcher?.SetSuppressed(false); };
+        // Portals step aside too: they're topmost and would otherwise sit over the map.
+        _stage.Shown += () => { _taskbarLabel?.SetSuppressed(true); _switcher?.SetSuppressed(true); _portals?.SetSuppressed(true); };
+        _stage.Hidden += () => { _taskbarLabel?.SetSuppressed(false); _switcher?.SetSuppressed(false); _portals?.SetSuppressed(false); };
 
         // The spatial map — the app's single map and "manage desktops" surface. Every edit is raised here and
         // serviced by App; DesktopId/Guid are resolved to the position-based model ops via Locate/IndexOfBranch.
@@ -247,6 +248,7 @@ public sealed partial class App : Application
         _updates = new UpdateController(() => _notifier, () => _settingsWindow, () => _stage?.Dismiss());
         BuildTray();
         BuildNotifier();
+        StartPortals(); // reopens last session's portals whose windows are still open (see App.Portals.cs)
 
         // Launching Hypertree again (a re-clicked shortcut, the start-menu entry, a second login task) doesn't
         // start a rival copy — that launch signals us and exits. Answer the way a tray click does: open the
@@ -433,6 +435,7 @@ public sealed partial class App : Application
         HotkeyCommand.AppLauncher    => ToggleAppLauncher,
         HotkeyCommand.ToggleSwitcher => ToggleSwitcherCollapsed,
         HotkeyCommand.MoveWindows    => ToggleMoveWindows, // no default chord; only a user's kept rebinding fires this
+        HotkeyCommand.Portal         => () => _portals?.ToggleForeground(),
         _ when NavCommands.TryGetValue(cmd, out NavAction action) => () => Navigate(action, mods),
         _ => () => { },
     };
@@ -560,6 +563,7 @@ public sealed partial class App : Application
         _control?.Dispose();  // stop accepting before the status file says we've gone
         _status?.Dispose();   // deletes status.json, so nothing reports a tray that isn't here
         SuspendHotkeys();
+        _portals?.Dispose(); // sends a borrowed window home and saves the set for next launch
         if (_tray is not null) _tray.IsVisible = false;
         _stage?.Close(); // closes the shared host + dims (map / palettes / prompts / move all live here)
         _hud?.Close();

@@ -51,6 +51,10 @@ internal sealed class FakeDesktopController : IDesktopController
     public List<nint> Activations { get; } = new();
     public void ActivateWindow(nint hwnd) => Activations.Add(hwnd);
 
+    /// <summary>The seeded desktop holding <paramref name="hwnd"/>, or null if no desktop lists it.</summary>
+    public DesktopId? DesktopOf(nint hwnd)
+        => Windows.Where(kv => kv.Value.Any(w => w.Hwnd == hwnd)).Select(kv => (DesktopId?)kv.Key).FirstOrDefault();
+
     /// <summary>Every MoveWindowToDesktop call, in order — so the move flow's output is assertable.</summary>
     public List<(nint hwnd, DesktopId to)> Moves { get; } = new();
 
