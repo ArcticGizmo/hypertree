@@ -88,10 +88,6 @@ public sealed partial class App : Application
     // "Last visited" = the desktop you came from, committed when a navigation completes (Ctrl+Alt
     // released) or on a discrete jump. Surfaced first in the jump palette so you can hop back.
     private DesktopId? _lastVisited;
-    // The breadcrumb trail those same commits feed: one crumb per completed transaction, never the steps
-    // in between. Ctrl+Alt+A / Ctrl+Alt+S walk it back and forward (StepHistory), Ctrl+Alt+Q flips
-    // between its two newest entries (ToggleHistory); the map shows it top-right.
-    private readonly NavHistory _history = new();
     private DesktopId? _gestureFrom; // where the in-progress keyboard gesture started
     private HotkeyModifiers _gestureMods; // the modifiers of the in-progress gesture's chord (watched for release)
     private DispatcherTimer? _gesturePoll;
@@ -437,10 +433,6 @@ public sealed partial class App : Application
         HotkeyCommand.AppLauncher    => ToggleAppLauncher,
         HotkeyCommand.ToggleSwitcher => ToggleSwitcherCollapsed,
         HotkeyCommand.MoveWindows    => ToggleMoveWindows, // no default chord; only a user's kept rebinding fires this
-        HotkeyCommand.Peek           => () => Peek(mods),
-        HotkeyCommand.UndoNav        => () => StepHistory(back: true, mods),
-        HotkeyCommand.RedoNav        => () => StepHistory(back: false, mods),
-        HotkeyCommand.ToggleNav      => () => ToggleHistory(mods),
         _ when NavCommands.TryGetValue(cmd, out NavAction action) => () => Navigate(action, mods),
         _ => () => { },
     };

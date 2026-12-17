@@ -12,6 +12,8 @@ public enum HotkeyCommand
     Surface,
     MoveLeft,
     MoveRight,
+    // Retired (see Hotkeys.Retired): raised the flash without moving. The member stays so a settings.json
+    // that rebound it still deserializes; its binding is ignored.
     Peek,
     CommandPalette,
     OpenMap,
@@ -19,11 +21,11 @@ public enum HotkeyCommand
     // the map), but a user who deliberately rebound it still has that override in settings.json, so the
     // member must stay for those bindings to deserialize and register. See Hotkeys.Defaults / ActionFor.
     MoveWindows,
-    // Walk the navigation breadcrumb trail (see NavHistory): back to the previous desktop a completed
-    // navigation left you on, and forward again.
+    // Retired (see Hotkeys.Retired): walked the navigation breadcrumb trail back / forward, and flipped
+    // between its two newest entries. The trail itself is still recorded and shown on the map. The members
+    // stay so a settings.json that rebound them still deserializes; their bindings are ignored.
     UndoNav,
     RedoNav,
-    // Flip between the trail's two newest entries — the alt-tab of desktops. See NavHistory.Toggle.
     ToggleNav,
     // Open the application launcher: a spotlight over installed apps plus the user's custom commands.
     // Defaults to Ctrl+Alt+O. Appended last so existing settings.json bindings keep deserializing.
@@ -53,8 +55,18 @@ public sealed record HotkeyChord(HotkeyModifiers Modifiers, HotkeyKey Key)
 /// <summary>
 /// A persisted override of one command's chord (stored in settings; see <c>AppSettings.HotkeyBindings</c>).
 /// Only commands the user has changed are stored — everything else falls back to <see cref="Hotkeys.Defaults"/>.
+/// A binding with no modifiers means "unset": the user cleared the shortcut, so nothing is registered for it.
+/// That can't collide with a real chord, because a global hotkey always needs a modifier (bare keys are
+/// refused when recording).
 /// </summary>
-public sealed record HotkeyBinding(HotkeyCommand Command, HotkeyModifiers Modifiers, HotkeyKey Key);
+public sealed record HotkeyBinding(HotkeyCommand Command, HotkeyModifiers Modifiers, HotkeyKey Key)
+{
+    /// <summary>True when this override clears the command's shortcut rather than rebinding it.</summary>
+    public bool IsUnbound => Modifiers == HotkeyModifiers.None;
+
+    /// <summary>The override that leaves <paramref name="command"/> with no shortcut.</summary>
+    public static HotkeyBinding Unbound(HotkeyCommand command) => new(command, HotkeyModifiers.None, default);
+}
 
 /// <summary>Static knowledge about the hotkey commands: their order, display names, defaults and key rendering.</summary>
 public static class Hotkeys
@@ -63,9 +75,17 @@ public static class Hotkeys
     public static readonly IReadOnlyList<HotkeyCommand> Order = new[]
     {
         HotkeyCommand.Dive, HotkeyCommand.Surface, HotkeyCommand.MoveLeft, HotkeyCommand.MoveRight,
-        HotkeyCommand.UndoNav, HotkeyCommand.RedoNav, HotkeyCommand.ToggleNav,
-        HotkeyCommand.Peek, HotkeyCommand.CommandPalette, HotkeyCommand.OpenMap,
+        HotkeyCommand.OpenMap, HotkeyCommand.CommandPalette,
         HotkeyCommand.AppLauncher, HotkeyCommand.ToggleSwitcher,
+    };
+
+    /// <summary>Commands that no longer exist as hotkeys. Their enum members are kept only so an older
+    /// settings.json that rebound one still loads; <c>AppSettings.ResolveHotkeys</c> ignores their bindings
+    /// (otherwise the old chord would stay claimed from the OS with nothing behind it), and the settings
+    /// window drops them on its next save.</summary>
+    public static readonly IReadOnlySet<HotkeyCommand> Retired = new HashSet<HotkeyCommand>
+    {
+        HotkeyCommand.Peek, HotkeyCommand.UndoNav, HotkeyCommand.RedoNav, HotkeyCommand.ToggleNav,
     };
 
     /// <summary>The out-of-the-box chords. Ctrl+Alt+Arrow is the nav layer (M0: Win+Ctrl+Arrow is the
@@ -78,10 +98,6 @@ public static class Hotkeys
             [HotkeyCommand.Surface]        = new(NavMods, HotkeyKey.ArrowUp),
             [HotkeyCommand.MoveLeft]       = new(NavMods, HotkeyKey.ArrowLeft),
             [HotkeyCommand.MoveRight]      = new(NavMods, HotkeyKey.ArrowRight),
-            [HotkeyCommand.UndoNav]        = new(NavMods, HotkeyKey.A),
-            [HotkeyCommand.RedoNav]        = new(NavMods, HotkeyKey.S),
-            [HotkeyCommand.ToggleNav]      = new(NavMods, HotkeyKey.Q),
-            [HotkeyCommand.Peek]           = new(NavMods, HotkeyKey.Space),
             [HotkeyCommand.CommandPalette] = new(NavMods, HotkeyKey.P),
             [HotkeyCommand.OpenMap]        = new(NavMods, HotkeyKey.M),
             [HotkeyCommand.AppLauncher]    = new(NavMods, HotkeyKey.O),

@@ -7,7 +7,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
-using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -41,8 +40,8 @@ internal sealed record UpdateHooks(Action Check, Action Install, Func<UpdateChec
 /// open via <see cref="IForegroundActivator"/> so it takes input immediately.
 ///
 /// There's no Save button — every edit applies and persists at once (see <see cref="ApplyLive"/>); closing
-/// the window (or Esc) just dismisses it. Every global hotkey can be rebound: click a chord and press the new
-/// combination. About shows what's running — version, architecture (flagging x64 emulation on ARM64), install
+/// the window (or Esc) just dismisses it. Every global hotkey can be rebound in a recorder dialog, or
+/// cleared to leave it unset (see <see cref="HotkeyPicker"/>, modelled on ../shrike's). About shows what's running — version, architecture (flagging x64 emulation on ARM64), install
 /// type and update channel — next to the update controls.
 /// </summary>
 internal sealed class SettingsWindow : Window
@@ -57,7 +56,6 @@ internal sealed class SettingsWindow : Window
     private static readonly IBrush NavHover = new SolidColorBrush(Color.Parse("#161B26"));
     private static readonly IBrush NavSelected = new SolidColorBrush(Color.Parse("#1B2331"));
     private static readonly IBrush Stroke = Palette.StrokeBrush;
-    private static readonly FontFamily Mono = new("Cascadia Code,Consolas,monospace");
 
     private const double RailWidth = 188;
 
@@ -75,11 +73,10 @@ internal sealed class SettingsWindow : Window
     private readonly ToggleSwitch _autoRestoreMonitorLayout;
     private readonly ToggleSwitch _showChangelog;
 
-    // The working set of chords, edited in place by the rebind capture; committed to overrides on Save.
-    private readonly Dictionary<HotkeyCommand, HotkeyChord> _chords;
-    private readonly Dictionary<HotkeyCommand, Button> _chordButtons = new();
+    // One picker per listed command; each holds its chord (null = cleared). Read back in CurrentSettings.
+    private readonly Dictionary<HotkeyCommand, HotkeyPicker> _pickers = new();
+    private readonly IReadOnlyDictionary<HotkeyCommand, HotkeyChord> _initialChords;
     private readonly TextBlock _hotkeyHint;
-    private HotkeyCommand? _capturing; // the command awaiting a new chord, or null when not capturing
     private bool _ready;               // set once the ctor has built everything; gates live-apply against
                                        // any change event that fires while the controls are still wiring up
 
@@ -110,7 +107,7 @@ internal sealed class SettingsWindow : Window
         _onSave = onSave;
         _updates = updates;
         _initial = settings;
-        _chords = new Dictionary<HotkeyCommand, HotkeyChord>(settings.ResolveHotkeys());
+        _initialChords = settings.ResolveHotkeys();
 
         Title = "Hypertree Settings";
         try { Icon = DevChrome.AppWindowIcon(); } catch { }
@@ -137,7 +134,7 @@ internal sealed class SettingsWindow : Window
         _hotkeyHint = new TextBlock
         {
             Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
-            Text = CaptureIdleHint,
+            Text = HotkeyIdleHint,
         };
 
         _updateStatus = new TextBlock
@@ -167,9 +164,9 @@ internal sealed class SettingsWindow : Window
         Content = BuildShell();
         SelectPage("general");
 
-        // Tunnel so we intercept the chord before anything else swallows it (and Esc-to-close, since there's
-        // no Cancel button to carry IsCancel).
-        AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        // No Cancel button to carry IsCancel, so Esc closes the (already-applied) window. Recording a chord
+        // happens in its own modal (HotkeyRecorderWindow), which takes the keys while it's up.
+        KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
         // A check run before this window opened still counts: pick its result up so an available update is
         // installable from here without re-checking (matching the tray menu and the palette).
         if (_updates.Last() is { } last) OnUpdateResult(last);
@@ -265,8 +262,6 @@ internal sealed class SettingsWindow : Window
     private void SelectPage(string key)
     {
         if (!_pages.ContainsKey(key)) return;
-        // Leaving Shortcuts mid-capture would leave a button reading "Press keys…" with no visible hint.
-        if (key != _currentPage && _capturing is HotkeyCommand c) { RestoreLabel(c); EndCapture(reset: true); }
         _currentPage = key;
         foreach (var (k, page) in _pages) page.IsVisible = k == key;
         foreach (var (k, item) in _navItems) item.Classes.Set("selected", k == key);
@@ -415,14 +410,13 @@ internal sealed class SettingsWindow : Window
     private static readonly (string Title, HotkeyCommand[] Commands)[] HotkeyGroups =
     {
         ("Moving around", new[] { HotkeyCommand.Dive, HotkeyCommand.Surface, HotkeyCommand.MoveLeft, HotkeyCommand.MoveRight }),
-        ("History", new[] { HotkeyCommand.UndoNav, HotkeyCommand.RedoNav, HotkeyCommand.ToggleNav }),
-        ("Opening things", new[] { HotkeyCommand.Peek, HotkeyCommand.OpenMap, HotkeyCommand.CommandPalette,
-                                   HotkeyCommand.AppLauncher, HotkeyCommand.MoveWindows, HotkeyCommand.ToggleSwitcher }),
+        ("Opening things", new[] { HotkeyCommand.OpenMap, HotkeyCommand.CommandPalette,
+                                   HotkeyCommand.AppLauncher, HotkeyCommand.ToggleSwitcher }),
     };
 
     private void BuildShortcutsPage(StackPanel page)
     {
-        page.Children.Add(PageTitle("Shortcuts", "Global hotkeys. Click a shortcut, then press the new combination."));
+        page.Children.Add(PageTitle("Shortcuts", "Global hotkeys. Click one to record a new combination, or × to leave it unset."));
 
         var placed = new HashSet<HotkeyCommand>();
         var groups = new List<(string Title, List<HotkeyCommand> Commands)>();
@@ -455,15 +449,15 @@ internal sealed class SettingsWindow : Window
 
     private Control HotkeyRow(HotkeyCommand cmd)
     {
-        var button = new Button
+        _initialChords.TryGetValue(cmd, out HotkeyChord? chord);
+        var picker = new HotkeyPicker(Hotkeys.DisplayName(cmd), chord, c => ConflictFor(cmd, c)) { Width = 250 };
+        picker.ChordChanged += () =>
         {
-            Content = _chords[cmd].Display(),
-            FontFamily = Mono, FontSize = 12, FontWeight = FontWeight.Normal, MinWidth = 170,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
+            SetHint(picker.Chord is null ? $"“{Hotkeys.DisplayName(cmd)}” has no shortcut now." : HotkeyIdleHint, Muted);
+            ApplyLive(); // takes effect at once, like every other setting
         };
-        button.Click += (_, _) => BeginCapture(cmd);
-        _chordButtons[cmd] = button;
-        return Row(Hotkeys.DisplayName(cmd), null, button, compact: true);
+        _pickers[cmd] = picker;
+        return Row(Hotkeys.DisplayName(cmd), null, picker, compact: true);
     }
 
     private void BuildAboutPage(StackPanel page)
@@ -578,12 +572,21 @@ internal sealed class SettingsWindow : Window
     private AppSettings CurrentSettings()
     {
         // Persist only the chords that differ from the built-in defaults, so future default changes still
-        // reach commands the user never touched (mirrors how ResolveHotkeys overlays them).
-        var overrides = new List<HotkeyBinding>();
-        foreach (HotkeyCommand cmd in Hotkeys.Order)
+        // reach commands the user never touched (mirrors how ResolveHotkeys overlays them). A cleared
+        // shortcut is stored as an unbound override. Overrides for commands this window doesn't list ride
+        // across (a kept MoveWindows rebinding), except retired commands, which are dropped for good here.
+        var overrides = _initial.HotkeyBindings
+            .Where(b => !_pickers.ContainsKey(b.Command) && !Hotkeys.Retired.Contains(b.Command))
+            .ToList();
+        foreach (var (cmd, picker) in _pickers)
         {
-            HotkeyChord chord = _chords[cmd];
-            if (!chord.Equals(Hotkeys.Defaults[cmd]))
+            HotkeyChord? chord = picker.Chord;
+            Hotkeys.Defaults.TryGetValue(cmd, out HotkeyChord? fallback);
+            if (chord is null)
+            {
+                if (fallback is not null) overrides.Add(HotkeyBinding.Unbound(cmd));
+            }
+            else if (!chord.Equals(fallback))
                 overrides.Add(new HotkeyBinding(cmd, chord.Modifiers, chord.Key));
         }
 
@@ -616,75 +619,24 @@ internal sealed class SettingsWindow : Window
 
     // ── Hotkey rebinding ────────────────────────────────────────────────────────────
 
-    private const string CaptureIdleHint = "Shortcuts need a modifier (Ctrl, Alt, Shift or Win). Esc cancels a capture.";
+    private const string HotkeyIdleHint = "Shortcuts need a modifier (Ctrl, Alt, Shift or Win).";
 
-    private void BeginCapture(HotkeyCommand cmd)
+    // Why <paramref name="chord"/> can't go on <paramref name="cmd"/>, or null when it's free. Shown inside the
+    // recorder, which keeps waiting for another combination.
+    private string? ConflictFor(HotkeyCommand cmd, HotkeyChord chord)
     {
-        // Abandon any capture already in progress (restores its label), then arm the new one.
-        if (_capturing is HotkeyCommand prev && prev != cmd) RestoreLabel(prev);
-        _capturing = cmd;
-        _chordButtons[cmd].Content = "Press keys…";
-        SetHint($"Press the new combination for “{Hotkeys.DisplayName(cmd)}”. Esc cancels.", Warn);
-    }
-
-    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (_capturing is not HotkeyCommand cmd)
-        {
-            // No Cancel button to carry IsCancel, so Esc closes the (already-applied) window here.
-            if (e.Key == Key.Escape) { e.Handled = true; Close(); }
-            return;
-        }
-        e.Handled = true; // swallow the chord so it doesn't leak to the window (or close it) mid-capture
-
-        if (e.Key == Key.Escape) { RestoreLabel(cmd); EndCapture(reset: true); return; }
-        if (IsModifierKey(e.Key)) return; // wait for the non-modifier that completes the chord
-
-        HotkeyKey? key = MapKey(e.Key);
-        if (key is null) { SetHint("Unsupported key — use a letter, digit, arrow or F-key.", Warn); return; }
-
-        HotkeyModifiers mods = MapModifiers(e.KeyModifiers);
-        if (mods == HotkeyModifiers.None)
-        {
-            SetHint("Add a modifier (Ctrl / Alt / Shift / Win) — bare keys aren't allowed.", Warn);
-            return;
-        }
-
-        var chord = new HotkeyChord(mods, key.Value);
-        foreach (KeyValuePair<HotkeyCommand, HotkeyChord> kv in _chords)
-        {
-            if (kv.Key != cmd && kv.Value == chord)
-            {
-                SetHint($"{chord.Display()} is already used by “{Hotkeys.DisplayName(kv.Key)}”.", Warn);
-                return;
-            }
-        }
-
-        _chords[cmd] = chord;
-        _chordButtons[cmd].Content = chord.Display();
-        EndCapture(reset: true);
-        ApplyLive(); // rebinding takes effect at once, like every other setting
+        foreach (var (other, picker) in _pickers)
+            if (other != cmd && picker.Chord == chord)
+                return $"{chord.Display()} is already used by “{Hotkeys.DisplayName(other)}”.";
+        return null;
     }
 
     private void ResetHotkeys()
     {
-        if (_capturing is HotkeyCommand c) RestoreLabel(c);
-        _capturing = null;
-        foreach (HotkeyCommand cmd in Hotkeys.Order)
-        {
-            _chords[cmd] = Hotkeys.Defaults[cmd];
-            _chordButtons[cmd].Content = _chords[cmd].Display();
-        }
+        foreach (var (cmd, picker) in _pickers)
+            picker.Chord = Hotkeys.Defaults.TryGetValue(cmd, out HotkeyChord? d) ? d : null;
         SetHint("Shortcuts reset to defaults.", Muted);
         ApplyLive();
-    }
-
-    private void RestoreLabel(HotkeyCommand cmd) => _chordButtons[cmd].Content = _chords[cmd].Display();
-
-    private void EndCapture(bool reset)
-    {
-        _capturing = null;
-        if (reset) SetHint(CaptureIdleHint, Muted);
     }
 
     private void SetHint(string text, IBrush colour)
@@ -692,35 +644,6 @@ internal sealed class SettingsWindow : Window
         _hotkeyHint.Text = text;
         _hotkeyHint.Foreground = colour;
     }
-
-    private static bool IsModifierKey(Key k) => k is
-        Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or
-        Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin or Key.System;
-
-    private static HotkeyModifiers MapModifiers(KeyModifiers km)
-    {
-        HotkeyModifiers m = HotkeyModifiers.None;
-        if (km.HasFlag(KeyModifiers.Control)) m |= HotkeyModifiers.Control;
-        if (km.HasFlag(KeyModifiers.Alt)) m |= HotkeyModifiers.Alt;
-        if (km.HasFlag(KeyModifiers.Shift)) m |= HotkeyModifiers.Shift;
-        if (km.HasFlag(KeyModifiers.Meta)) m |= HotkeyModifiers.Win;
-        return m;
-    }
-
-    // Avalonia Key → the OS-agnostic HotkeyKey. The letter / digit / function-key ranges are contiguous in
-    // both enums, so they map by offset; the rest are named explicitly.
-    private static HotkeyKey? MapKey(Key k) => k switch
-    {
-        Key.Up    => HotkeyKey.ArrowUp,
-        Key.Down  => HotkeyKey.ArrowDown,
-        Key.Left  => HotkeyKey.ArrowLeft,
-        Key.Right => HotkeyKey.ArrowRight,
-        Key.Space => HotkeyKey.Space,
-        >= Key.A  and <= Key.Z   => (HotkeyKey)((int)HotkeyKey.A  + (k - Key.A)),
-        >= Key.D0 and <= Key.D9  => (HotkeyKey)((int)HotkeyKey.D0 + (k - Key.D0)),
-        >= Key.F1 and <= Key.F12 => (HotkeyKey)((int)HotkeyKey.F1 + (k - Key.F1)),
-        _ => null,
-    };
 
     /// <summary>Force to the foreground and take focus — the app calls this right after Show(), since a
     /// global hotkey / tray click in a background process doesn't grant foreground rights on its own.</summary>

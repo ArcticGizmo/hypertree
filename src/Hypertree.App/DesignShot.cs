@@ -305,6 +305,9 @@ internal static class DesignShot
             SaveCard(paged, Path.Combine(outDir, $"card-settings-{page}.png"));
         }
 
+        // The shortcut recorder, waiting for keys (opened from a Shortcuts row).
+        SaveCard(new HotkeyRecorderWindow("Open map", _ => null), Path.Combine(outDir, "card-hotkey-recorder.png"));
+
         // The explorer-restart toast, in both states. Otherwise only reachable by killing explorer.exe.
         foreach (bool waiting in new[] { true, false })
         {
