@@ -171,4 +171,49 @@ public class SettingsPersistenceTests
         Assert.Equal("--release", build.Arguments);
         Assert.Equal(@"C:\projects\app", build.WorkingDirectory);
     }
+
+    [Fact]
+    public void Retired_hotkey_bindings_still_load_but_are_not_registered()
+    {
+        var store = StoreInTempDir();
+        // A settings.json from before back/forward/flip/peek were retired, with two of them rebound.
+        File.WriteAllText(store.Path, """
+            { "MapStyle": "Metro", "HotkeyBindings": [
+                { "Command": "UndoNav", "Modifiers": "Control, Alt", "Key": "Z" },
+                { "Command": "Peek", "Modifiers": "Control, Shift", "Key": "Space" },
+                { "Command": "OpenMap", "Modifiers": "Control, Alt", "Key": "N" } ] }
+            """);
+
+        AppSettings loaded = store.Load();
+        Assert.Equal(MapStyle.Metro, loaded.MapStyle); // the file parsed: nothing fell back to defaults
+
+        var resolved = loaded.ResolveHotkeys();
+        Assert.DoesNotContain(HotkeyCommand.UndoNav, resolved.Keys);
+        Assert.DoesNotContain(HotkeyCommand.Peek, resolved.Keys);
+        Assert.Equal(new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Alt, HotkeyKey.N), resolved[HotkeyCommand.OpenMap]);
+    }
+
+    [Fact]
+    public void Retired_commands_have_no_defaults_and_are_not_listed()
+    {
+        foreach (HotkeyCommand cmd in Hotkeys.Retired)
+        {
+            Assert.DoesNotContain(cmd, Hotkeys.Order);
+            Assert.False(Hotkeys.Defaults.ContainsKey(cmd));
+            Assert.DoesNotContain(cmd, new AppSettings().ResolveHotkeys().Keys);
+        }
+    }
+
+    [Fact]
+    public void An_unset_shortcut_round_trips_and_registers_nothing()
+    {
+        var store = StoreInTempDir();
+        store.Save(new AppSettings { HotkeyBindings = { HotkeyBinding.Unbound(HotkeyCommand.AppLauncher) } });
+
+        AppSettings loaded = store.Load();
+        Assert.True(Assert.Single(loaded.HotkeyBindings).IsUnbound);
+        var resolved = loaded.ResolveHotkeys();
+        Assert.DoesNotContain(HotkeyCommand.AppLauncher, resolved.Keys);
+        Assert.Contains(HotkeyCommand.OpenMap, resolved.Keys); // others keep their defaults
+    }
 }

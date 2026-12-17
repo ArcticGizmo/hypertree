@@ -9,6 +9,36 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.5.12] - 2026-12-17
+
+### Windows on ARM
+
+- Native ARM64 build: an ARM64 PC no longer runs Hypertree under x64 emulation.
+- The install one-liner picks the ARM64 build on an ARM64 PC, even from an x64 terminal.
+- `HYPERTREE_ARCH=x64` forces the x64 build.
+- Each build updates on its own channel, so an ARM64 install stays ARM64.
+
+### Settings
+
+- A sidebar with General, Appearance, Navigation, Shortcuts, and About & updates pages.
+- Options sit in cards, each with its explanation beside its control.
+- Shortcuts show as keys, grouped into moving around and opening things.
+- Click a shortcut, press the new combination, then Save; Cancel keeps the old one.
+- A combination another shortcut already uses can't be saved.
+- × leaves a shortcut unset, freeing that combination for other apps.
+- Dive and surface are now listed as Down and Up.
+- About shows version, architecture, update channel and install type, with a button to copy them.
+- An x64 copy on an ARM64 PC says it runs under emulation and how to move to the native build.
+- A dot on About while an update is waiting.
+
+### Removed
+
+- The back, forward and back & forth shortcuts (`Ctrl+Alt+A`, `Ctrl+Alt+S`, `Ctrl+Alt+Q`).
+- The peek shortcut (`Ctrl+Alt+Space`); `Ctrl+Alt+M` opens the map instead.
+- Saved rebindings for these are ignored, so the combinations are free.
+
+---
+
 ## [v0.5.11] - 2026-12-09
 
 ### Fixed

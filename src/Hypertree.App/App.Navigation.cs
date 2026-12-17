@@ -97,22 +97,6 @@ public sealed partial class App
         _hud.Flash(scene, _settings.MapStyle, mods, move, animate, _settings.SweepFromLeadingEdge, fade);
     }
 
-    // Peek: raise the flash on where we actually are and hold it while <paramref name="mods"/> stay down,
-    // without moving. A preview on demand — and, since the board is up afterwards, a following nav chord
-    // moves for real (the same hand-off as "show before moving", but triggered explicitly and regardless of
-    // that setting). No gesture is recorded: nothing moved, so there's no "last visited" to remember.
-    private void Peek(HotkeyModifiers mods)
-    {
-        if (_model is null || _desktops is null) return;
-        // The move flow owns the arrows while it's up; the map is already a persistent board — neither wants
-        // a transient peek over it.
-        if (_stage?.Current is MoveContent) return;
-        if (AnyMapOpen()) return;
-        _model.AnchorToCurrent(); // show where we stand now, not our stale cursor
-        // A peek has no direction, so there's nothing to wipe — it's pure appearance, and fades up.
-        FlashBoard(null, mods, move: null, animate: false, fade: WindowFx.SystemAnimationsEnabled());
-    }
-
     // A double-click / Enter jump from the map: switch to the chosen desktop, record where we came from,
     // then close the map — picking a room is decisive, like creating one (CreateAndGoToDesktop). Picking the
     // room you're already on closes it too (nothing to switch, but the choice is made). A jump that didn't
@@ -151,76 +135,15 @@ public sealed partial class App
         _gestureFrom = null;
     }
 
-    // ── Navigation history (breadcrumb trail · Ctrl+Alt+A back / S forward / Q flip) ──
+    // ── Last visited ──
 
     // One navigation transaction ended: we set out from `from` and settled wherever the OS now says.
-    // A no-op when we ended up back where we started. This is the ONLY place the trail is written, so
-    // every crumb is a transaction's end point — intermediate steps and undo/redo moves never land on it.
+    // A no-op when we ended up back where we started. `from` becomes "last visited", which the jump
+    // palette surfaces first.
     private void RecordVisit(DesktopId from)
     {
         if (_desktops is null || _desktops.Current == from) return;
         _lastVisited = from;
-        _history.Record(from, _desktops.Current);
-        RefreshOverlay(); // the map's history panel shows the new crumb without waiting for the next render
-    }
-
-    // Walk the trail: back to the previous transaction's end point, or forward again. The trail itself is
-    // not rewritten — only a real navigation does that (truncating the forward tail; see NavHistory.Record).
-    // <paramref name="mods"/> is the chord's modifier layer, so the flash holds while it's held, exactly
-    // like a navigation keystroke.
-    private void StepHistory(bool back, HotkeyModifiers mods)
-    {
-        if (PrepareHistoryJump() is not { } cur) return;
-
-        DesktopId? target;
-        if (back && _history.Current is { } tip && tip != cur)
-        {
-            // We've wandered off the trail (an external switch, or a gesture still in flight) — "back"
-            // first returns to where the trail stands, without consuming an undo step.
-            target = tip;
-        }
-        else
-        {
-            target = back ? _history.Undo() : _history.Redo();
-            // Pruning can leave the neighbouring entry equal to where we already are — step past it.
-            while (target is { } same && same == cur) target = back ? _history.Undo() : _history.Redo();
-        }
-        JumpAlongTrail(target, cur, mods);
-    }
-
-    // Ctrl+Alt+Q — bounce between the trail's two newest entries (the alt-tab of desktops): press to hop
-    // to the other one, press again to hop back, for ever. NavHistory.Toggle picks the target and parks
-    // the cursor on it, so the map's panel follows and a real navigation branches from where the hop left you.
-    private void ToggleHistory(HotkeyModifiers mods)
-    {
-        if (PrepareHistoryJump() is not { } cur) return;
-        JumpAlongTrail(_history.Toggle(cur), cur, mods);
-    }
-
-    // Shared guard + freshen for every history jump. Work against the live layout: drop desktops deleted
-    // behind our back from both the model and the trail. Returns where we stand, or null when a history
-    // jump can't run right now (still starting up, or the move flow owns navigation).
-    private DesktopId? PrepareHistoryJump()
-    {
-        if (_model is null || _desktops is null) return null;
-        if (_stage?.Current is MoveContent) return null;
-        _model.Reconcile();
-        _history.Prune(id => _model.Locate(id) is not null);
-        return _desktops.Current;
-    }
-
-    // Switch to a desktop the trail picked, presenting it like a navigation: the open map follows the
-    // switch; otherwise the board flashes with the origin marked green. No wipe — a history jump has no
-    // row/column direction to carry. A null / untracked target is a quiet no-op.
-    private void JumpAlongTrail(DesktopId? target, DesktopId cur, HotkeyModifiers mods)
-    {
-        if (_model is null || target is not { } id || _model.Locate(id) is not { } at) return;
-
-        if (at.OnMain) _model.GoToTop(at.DesktopIndex);
-        else _model.GoToBranchDesktop(at.BranchIndex, at.DesktopIndex);
-
-        if (AnyMapOpen()) SyncOpenMapToCurrent();
-        else FlashBoard(cur, mods, move: null, animate: false, fade: WindowFx.SystemAnimationsEnabled());
     }
 
     // A discrete jump from the spotlight palette: switch, record where we came from, then close the overlay

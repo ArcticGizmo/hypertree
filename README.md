@@ -38,8 +38,9 @@ and a normal uninstaller in Settings → Apps, and Hypertree starts in the tray 
 folder goes on your **per-user PATH**, so `htree` resolves in any *new* terminal — already-open ones need
 restarting. Every update after this is in-app: right-click the tray icon → **Check for updates**.
 
-What the script does, in order: resolves the latest release, fetches `SHA256SUMS.txt` and
-`Hypertree-win-Setup.exe`, **checks the installer against the manifest and deletes it rather than run it on
+What the script does, in order: resolves the latest release, fetches `SHA256SUMS.txt` and the installer
+for your machine (`Hypertree-win-arm64-Setup.exe` on ARM64 Windows, `Hypertree-win-Setup.exe` everywhere
+else), **checks the installer against the manifest and deletes it rather than run it on
 any mismatch**, then hands off to the installer. It's [`install.ps1`](install.ps1) in this repo — read it
 before piping it into your shell, the same as you should with any installer.
 
@@ -52,9 +53,26 @@ Pin a version instead of taking the latest:
 $env:HYPERTREE_VERSION = '0.3.4'; irm https://raw.githubusercontent.com/ArcticGizmo/hypertree/main/install.ps1 | iex
 ```
 
+### Windows on ARM
+
+Hypertree ships a native ARM64 build alongside the x64 one, and the one-liner picks it on an ARM64 PC by
+reading the machine's architecture (not the shell's, so it gets it right even from an emulated x64
+terminal). Each build updates itself on its own release channel, so an ARM64 install stays ARM64. To put
+the x64 build on an ARM64 PC anyway (it runs under emulation):
+
+```powershell
+$env:HYPERTREE_ARCH = 'x64'; irm https://raw.githubusercontent.com/ArcticGizmo/hypertree/main/install.ps1 | iex
+```
+
+An x64 copy installed on an ARM64 PC before the ARM64 build existed keeps updating to x64. To move it to the
+native build, exit Hypertree (tray → Exit), re-run the one-liner, and answer **Yes** when the installer
+offers to overwrite the existing installation. That replaces `%LocalAppData%\Hypertree` wholesale, which
+holds only the app itself. Your branches, layouts and settings live in `%APPDATA%\hypertree` and are kept.
+
 ### Installer by hand
 
-Prefer to click things: download `Hypertree-win-Setup.exe` from the
+Prefer to click things: download `Hypertree-win-Setup.exe` (or `Hypertree-win-arm64-Setup.exe` for an
+ARM64 PC) from the
 [latest release](https://github.com/ArcticGizmo/hypertree/releases/latest) and run it. Identical install,
 identical self-updates.
 
@@ -208,7 +226,13 @@ installer, namely the PATH entry going on at install and coming back off at unin
 publish.bat              # pack to releases\
 publish.bat --install    # pack, then run the installer
 publish.bat 0.2.0        # pack a specific version
+publish.bat arm64        # the native ARM64 package (combines with the above)
 ```
+
+`arm64` packs on Velopack's `win-arm64` channel, as the release's ARM64 leg does
+(`Hypertree-win-arm64-Setup.exe`, `releases.win-arm64.json`, ...); x64 stays on the default `win`
+channel. Either can be built on either kind of machine, but only the matching one can be installed and run
+natively. Each run clears `releases\`, so it holds one architecture's package at a time.
 
 > **`publish.bat --install` installs over any existing Hypertree** — same `packId`, same
 > `%LocalAppData%\Hypertree`. Uninstalling afterwards removes it; reinstall from the GitHub releases
@@ -229,8 +253,9 @@ pipeline to **pure ASCII with no BOM** — a UTF-8 em dash in a `.ps1` decodes u
 quote, which silently terminates the surrounding string and mis-parses everything after it.
 
 > **Publishing `htree`** needs the **Desktop development with C++** workload (native AOT uses the MSVC
-> linker). A plain `dotnet build` doesn't — only `dotnet publish -r win-x64`. CI's `windows-latest`
-> carries it, so the release workflow is unaffected. `publish.bat` falls back to an ordinary
+> linker, plus the **C++ ARM64 build tools** for an ARM64 `htree`). A plain `dotnet build` doesn't — only
+> `dotnet publish -r win-x64` / `-r win-arm64`. CI's `windows-latest` and `windows-11-arm` runners carry
+> them, so the release workflow is unaffected. `publish.bat` falls back to an ordinary
 > self-contained build when the linker is missing, so local packaging still works — that `htree` starts
 > in ~127 ms rather than single digits, which only matters if you've put it in a shell prompt.
 

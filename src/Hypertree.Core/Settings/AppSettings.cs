@@ -127,12 +127,19 @@ public sealed record AppSettings
     /// fresh install (nothing to show — seeded silently on first run). See the startup changelog check.</summary>
     public string? LastSeenVersion { get; set; }
 
-    /// <summary>The effective chord for every command: the built-in defaults overlaid with the stored
-    /// overrides. This is what the composition root registers with the OS.</summary>
+    /// <summary>The effective chord for every bound command: the built-in defaults overlaid with the stored
+    /// overrides. This is what the composition root registers with the OS. A command the user cleared
+    /// (<see cref="HotkeyBinding.IsUnbound"/>) is absent, and bindings for <see cref="Hotkeys.Retired"/>
+    /// commands are ignored.</summary>
     public IReadOnlyDictionary<HotkeyCommand, HotkeyChord> ResolveHotkeys()
     {
         var map = new Dictionary<HotkeyCommand, HotkeyChord>(Hotkeys.Defaults);
-        foreach (HotkeyBinding b in HotkeyBindings) map[b.Command] = new HotkeyChord(b.Modifiers, b.Key);
+        foreach (HotkeyBinding b in HotkeyBindings)
+        {
+            if (Hotkeys.Retired.Contains(b.Command)) continue;
+            if (b.IsUnbound) map.Remove(b.Command);
+            else map[b.Command] = new HotkeyChord(b.Modifiers, b.Key);
+        }
         return map;
     }
 }
