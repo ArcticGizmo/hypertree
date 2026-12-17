@@ -127,6 +127,11 @@ public sealed record AppSettings
     /// fresh install (nothing to show — seeded silently on first run). See the startup changelog check.</summary>
     public string? LastSeenVersion { get; set; }
 
+    /// <summary>Whether the one-time "Chrome / Edge pause on other desktops" tip has been shown. Chromium-based
+    /// apps stop drawing a window they think is hidden, which freezes its portal; the tip names the launch
+    /// flag that keeps them live. Shown the first time such a window is portalled, then never again.</summary>
+    public bool PortalBrowserHintShown { get; set; }
+
     /// <summary>The effective chord for every bound command: the built-in defaults overlaid with the stored
     /// overrides. This is what the composition root registers with the OS. A command the user cleared
     /// (<see cref="HotkeyBinding.IsUnbound"/>) is absent, and bindings for <see cref="Hotkeys.Retired"/>

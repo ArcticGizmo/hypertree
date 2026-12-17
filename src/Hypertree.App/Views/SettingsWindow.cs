@@ -397,6 +397,7 @@ internal sealed class SettingsWindow : Window
         ("Moving around", new[] { HotkeyCommand.Dive, HotkeyCommand.Surface, HotkeyCommand.MoveLeft, HotkeyCommand.MoveRight }),
         ("Opening things", new[] { HotkeyCommand.OpenMap, HotkeyCommand.CommandPalette,
                                    HotkeyCommand.AppLauncher, HotkeyCommand.ToggleSwitcher }),
+        ("Windows", new[] { HotkeyCommand.Portal }),
     };
 
     private void BuildShortcutsPage(StackPanel page)

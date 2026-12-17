@@ -384,7 +384,9 @@ public sealed partial class App
     // answers "where did I leave X?". Shown as the move/pull thumbnail grid so windows are told apart by what
     // they look like. Pushed over whatever opened it (the map's f / Ctrl+F, or the command palette's
     // "Find window…" row), so Esc pops straight back there.
-    private void OpenWindowFinder()
+    /// <param name="portalMode">true when opened to pick a window for a portal ("Open a portal…" in the
+    /// command palette): Enter opens a portal instead of going to the window.</param>
+    private void OpenWindowFinder(bool portalMode = false)
     {
         if (_model is null || _desktops is null || _stage is null) return;
 
@@ -409,8 +411,13 @@ public sealed partial class App
             .Select(w => where.TryGetValue(w.Desktop!.Value, out string? p) ? w with { DesktopName = p } : w)
             .ToList();
 
-        var content = new FindWindowContent(new WindowMoveSession(windows), _settings.PickerZoom);
-        content.WindowChosen += w => FocusWindow(w.Desktop!.Value, w.Hwnd);
+        var content = new FindWindowContent(new WindowMoveSession(windows), _settings.PickerZoom, portalMode);
+        content.WindowChosen += w =>
+        {
+            if (portalMode) OpenPortal(w.Hwnd);
+            else FocusWindow(w.Desktop!.Value, w.Hwnd);
+        };
+        content.PortalRequested += w => OpenPortal(w.Hwnd); // Ctrl+Enter in the plain finder
         content.ZoomChanged += PersistPickerZoom; // one thumbnail size shared with move / pull
         _stage.Present(content);
     }
@@ -489,7 +496,7 @@ public sealed partial class App
         _spatialOverlay.NewBranchRequested += () => OpenNewBranchDialog(null);      // b — branch card over the map
         _spatialOverlay.MoveWindowsRequested += ToggleMoveWindows;                  // m — move this desktop's windows elsewhere
         _spatialOverlay.PullWindowsRequested += TogglePullWindows;                  // Shift+m — pull windows onto this desktop
-        _spatialOverlay.WindowFinderRequested += OpenWindowFinder;                  // f / Ctrl+F — window finder over the map; Esc pops back
+        _spatialOverlay.WindowFinderRequested += () => OpenWindowFinder();                  // f / Ctrl+F — window finder over the map; Esc pops back
         _spatialOverlay.CommandPaletteRequested += () => ShowCommandPalette(overCurrent: true); // p — palette over the map
         _spatialOverlay.AppLauncherRequested += () => OpenAppLauncher(overCurrent: true);        // o — launcher over the map
     }

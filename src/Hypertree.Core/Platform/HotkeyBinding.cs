@@ -34,6 +34,10 @@ public enum HotkeyCommand
     // Ctrl+Alt+W. Only does anything while "Show switcher" is on. Appended last so existing settings.json
     // bindings keep deserializing.
     ToggleSwitcher,
+    // Open a portal of the active window (a live, pinned, resizable view of it that follows you across
+    // desktops), or close the portal it already has. Defaults to Ctrl+Alt+K. Appended last so existing
+    // settings.json bindings keep deserializing.
+    Portal,
 }
 
 /// <summary>A modifier combination plus a trigger key — the shape a global hotkey registers.</summary>
@@ -77,6 +81,7 @@ public static class Hotkeys
         HotkeyCommand.Dive, HotkeyCommand.Surface, HotkeyCommand.MoveLeft, HotkeyCommand.MoveRight,
         HotkeyCommand.OpenMap, HotkeyCommand.CommandPalette,
         HotkeyCommand.AppLauncher, HotkeyCommand.ToggleSwitcher,
+        HotkeyCommand.Portal,
     };
 
     /// <summary>Commands that no longer exist as hotkeys. Their enum members are kept only so an older
@@ -102,6 +107,7 @@ public static class Hotkeys
             [HotkeyCommand.OpenMap]        = new(NavMods, HotkeyKey.M),
             [HotkeyCommand.AppLauncher]    = new(NavMods, HotkeyKey.O),
             [HotkeyCommand.ToggleSwitcher] = new(NavMods, HotkeyKey.W),
+            [HotkeyCommand.Portal]         = new(NavMods, HotkeyKey.K),
         };
 
     private const HotkeyModifiers NavMods = HotkeyModifiers.Control | HotkeyModifiers.Alt;
@@ -121,6 +127,7 @@ public static class Hotkeys
         HotkeyCommand.AppLauncher    => "App launcher",
         HotkeyCommand.ToggleSwitcher => "Collapse / expand switcher",
         HotkeyCommand.MoveWindows    => "Move windows",
+        HotkeyCommand.Portal         => "Portal the active window",
         _ => command.ToString(),
     };
 

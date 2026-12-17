@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Hypertree.Portals;
 
 namespace Hypertree.App.Views;
 
@@ -43,6 +44,30 @@ internal sealed class DwmThumbnail : IDisposable
         DwmUpdateThumbnailProperties(_thumb, ref props);
     }
 
+    /// <summary>Position (and show) the thumbnail showing only <paramref name="source"/> of the source window
+    /// (in the source's own pixels, origin at its visible frame's top-left), stretched to fill
+    /// <paramref name="destination"/> (the destination's physical client pixels). The caller letterboxes —
+    /// portals use this to crop and scale.</summary>
+    public void Place(PxRect destination, PxRect source)
+    {
+        if (_thumb == 0) return;
+        var props = new DWM_THUMBNAIL_PROPERTIES
+        {
+            dwFlags = DWM_TN_RECTDESTINATION | DWM_TN_RECTSOURCE | DWM_TN_VISIBLE | DWM_TN_OPACITY,
+            rcDestination = new RECT { Left = destination.Left, Top = destination.Top, Right = destination.Right, Bottom = destination.Bottom },
+            rcSource = new RECT { Left = source.Left, Top = source.Top, Right = source.Right, Bottom = source.Bottom },
+            opacity = 255,
+            fVisible = true,
+            fSourceClientAreaOnly = false,
+        };
+        DwmUpdateThumbnailProperties(_thumb, ref props);
+    }
+
+    /// <summary>The source window's size as the thumbnail sees it (its visible frame, in physical pixels),
+    /// or (0, 0) if unavailable. Crops are expressed in this space.</summary>
+    public (int Width, int Height) SourceSize
+        => _thumb != 0 && DwmQueryThumbnailSourceSize(_thumb, out SIZE s) == 0 ? (s.cx, s.cy) : (0, 0);
+
     /// <summary>Hide the thumbnail without unregistering it — for cards scrolled out of the viewport,
     /// so DWM doesn't paint them over the header/scroll edges (it can't clip to a region).</summary>
     public void Hide()
@@ -57,10 +82,13 @@ internal sealed class DwmThumbnail : IDisposable
         if (_thumb != 0) { DwmUnregisterThumbnail(_thumb); _thumb = 0; }
     }
 
-    private const int DWM_TN_RECTDESTINATION = 0x1, DWM_TN_OPACITY = 0x4, DWM_TN_VISIBLE = 0x8;
+    private const int DWM_TN_RECTDESTINATION = 0x1, DWM_TN_RECTSOURCE = 0x2, DWM_TN_OPACITY = 0x4, DWM_TN_VISIBLE = 0x8;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SIZE { public int cx, cy; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DWM_THUMBNAIL_PROPERTIES
@@ -75,5 +103,6 @@ internal sealed class DwmThumbnail : IDisposable
 
     [DllImport("dwmapi.dll")] private static extern int DwmRegisterThumbnail(nint dest, nint src, out nint thumb);
     [DllImport("dwmapi.dll")] private static extern int DwmUnregisterThumbnail(nint thumb);
+    [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(nint thumb, out SIZE size);
     [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(nint thumb, ref DWM_THUMBNAIL_PROPERTIES props);
 }

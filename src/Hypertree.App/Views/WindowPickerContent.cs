@@ -92,6 +92,10 @@ internal abstract class WindowPickerContent : IStageContent
     /// <see cref="WindowMoveSession.Focused"/> instead.</summary>
     protected abstract void ConfirmSelection();
 
+    /// <summary>Ctrl+Enter in a single-choice picker: a subclass's second action for the focused card (the
+    /// window finder opens a portal). Return true if handled; false falls through to a plain Enter.</summary>
+    protected virtual bool ConfirmAlternate() => false;
+
     /// <summary>Leave the picker for good (a subclass phase takes over): drop the thumbnails and stop the
     /// layout hook from re-placing them. The caller then repopulates <see cref="Root"/>.</summary>
     protected void LeavePicker()
@@ -141,6 +145,7 @@ internal abstract class WindowPickerContent : IStageContent
             case Key.Down: if (Session.MoveFocus(+_columns)) Highlight(); e.Handled = true; break;
             case Key.Space when MultiSelect: Session.ToggleSelected(); Highlight(); e.Handled = true; break;
             case Key.Enter when !MultiSelect:
+                if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && ConfirmAlternate()) { e.Handled = true; break; }
                 if (Session.Focused is not null) ConfirmSelection();
                 e.Handled = true;
                 break;

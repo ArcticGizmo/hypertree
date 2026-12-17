@@ -79,7 +79,9 @@ public sealed partial class App
 
         var commands = new List<Command>
         {
-            new("Find window…", OpenWindowFinder),  // pushed over the command palette; Esc pops back to it
+            new("Find window…", () => OpenWindowFinder()),  // pushed over the command palette; Esc pops back to it
+            // Pick any window (on any desktop) to show in a portal: a live, pinned view that follows you around.
+            new("Open a portal…", () => OpenWindowFinder(portalMode: true)),
             new("Jump to desktop…", OpenSpotlight), // pushed over the command palette; Esc pops back to it
             new("Open map", ToggleMap),
             new("Settings", OpenSettings),

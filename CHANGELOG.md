@@ -9,6 +9,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [v0.5.13] - 2026-12-17
+
+### Portals
+
+- `Ctrl+Alt+K` opens a portal of the active window: a live view of it on every desktop. Press again to close.
+- `Ctrl+Enter` in the window finder opens a portal instead of going to the window.
+- "Open a portal…" in the command palette portals any window.
+- Click a portal to use its window here; it goes home when you click away or switch desktop.
+- Jump to source switches to the window and spotlights it, dimming everything else.
+- Drag over the view to crop; the reset button, or `R` while cropping, undoes it.
+- Drag to move and edges to resize; moves snap to screen edges, corners and the taskbar. `Shift` moves freely.
+- Double-click the title strip for full screen; `Esc` goes back.
+- Right-click for crop to content, fit, actual or half size, move to corner and always on top.
+- Portals hide while the map is open and reopen after Hypertree restarts.
+- Chrome, Edge and apps built on them freeze in a portal unless started with `--disable-backgrounding-occluded-windows`; a one-time tip says so.
+
+---
+
 ## [v0.5.12] - 2026-12-17
 
 ### Windows on ARM
