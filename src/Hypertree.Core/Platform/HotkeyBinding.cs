@@ -108,8 +108,8 @@ public static class Hotkeys
 
     public static string DisplayName(HotkeyCommand command) => command switch
     {
-        HotkeyCommand.Dive           => "Dive (down)",
-        HotkeyCommand.Surface        => "Surface (up)",
+        HotkeyCommand.Dive           => "Down",
+        HotkeyCommand.Surface        => "Up",
         HotkeyCommand.MoveLeft       => "Move left",
         HotkeyCommand.MoveRight      => "Move right",
         HotkeyCommand.UndoNav        => "Back (history)",

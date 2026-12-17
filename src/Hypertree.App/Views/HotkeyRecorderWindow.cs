@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -9,43 +10,54 @@ using Hypertree.Platform;
 namespace Hypertree.App.Views;
 
 /// <summary>
-/// A small modal that records the next key chord, modelled on ../shrike's: it shows the held modifiers live
-/// ("Ctrl + Alt + …") and closes with the chord as soon as it's a valid hotkey. Esc (with no modifier held)
-/// or Cancel closes with null. A chord the owner rejects (already used by another command) shows why in the
-/// hint and keeps waiting, so the user can try another without reopening.
+/// A small modal that records a new key chord for one command, modelled on ../shrike's but transactional:
+/// a pressed chord is only <em>proposed</em> — shown in the box, replaceable by pressing another — and
+/// nothing changes until Save. Cancel, Esc or closing the window leaves the shortcut as it was. While keys
+/// are held the box shows the modifiers live ("Ctrl + Alt + …"). A chord the owner rejects (already used by
+/// another command) is shown with the reason and Save stays disabled.
 /// </summary>
 /// <remarks>
 /// The global hotkeys are suspended while the settings window is open (see <c>App.OpenSettings</c>), which
 /// is what lets a currently-bound chord reach this window at all: Windows hands a registered chord to its
-/// hotkey before any window sees the keys.
+/// hotkey before any window sees the keys. Both buttons are unfocusable, so Space and Enter always reach the
+/// recorder; Enter saves and Esc cancels when no modifier is held.
 /// </remarks>
 internal sealed class HotkeyRecorderWindow : Window
 {
     private static readonly IBrush Fg = Palette.InkBrush;
     private static readonly IBrush Dim = Palette.MutedBrush;
+    private static readonly IBrush Accent = Palette.AccentBrush;
     private static readonly IBrush Warn = new SolidColorBrush(Color.Parse("#F0B84E"));
-    private const string DefaultHint =
-        "Hold Ctrl, Alt, Shift or Win and press a letter, number, arrow, Space or F-key. Esc cancels.";
+    private const string WaitingHint =
+        "Hold Ctrl, Alt, Shift or Win and press a letter, number, arrow, Space or F-key.";
 
+    private readonly HotkeyChord? _current;
     private readonly Func<HotkeyChord, string?> _validate;
     private readonly TextBlock _chord;
     private readonly TextBlock _hint;
+    private readonly Button _save;
+    private HotkeyChord? _proposed;   // the last complete chord pressed, valid or not
+    private bool _proposedValid;      // _proposed passed validation and differs from the current chord
+    private bool _holdingProposal;    // the keys of the chord just proposed are still down: keep showing it
 
     /// <param name="command">The command being rebound, named in the title.</param>
+    /// <param name="current">Its chord now (null when unset), shown for reference and kept on Cancel.</param>
     /// <param name="validate">Returns why a chord can't be used (e.g. it's taken), or null to accept it.</param>
-    public HotkeyRecorderWindow(string command, Func<HotkeyChord, string?> validate)
+    public HotkeyRecorderWindow(string command, HotkeyChord? current, Func<HotkeyChord, string?> validate)
     {
+        _current = current;
         _validate = validate;
 
-        Title = "Record shortcut";
+        Title = "Change shortcut";
         try { Icon = DevChrome.AppWindowIcon(); } catch { }
         RequestedThemeVariant = ThemeVariant.Dark;
-        Width = 400;
+        Width = 420;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Palette.CardBgBrush;
+        AddAccentStyle(Styles);
 
         _chord = new TextBlock
         {
@@ -54,15 +66,13 @@ internal sealed class HotkeyRecorderWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _hint = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        _hint = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, MinHeight = 30 };
 
-        var cancel = new Button
-        {
-            Content = "Cancel",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Focusable = false, // keeps Space/Enter flowing to the recorder instead of pressing Cancel
-        };
+        var cancel = new Button { Content = "Cancel", Focusable = false };
         cancel.Click += (_, _) => Close(null);
+        _save = new Button { Content = "Save", Focusable = false, IsEnabled = false, MinWidth = 72, HorizontalContentAlignment = HorizontalAlignment.Center };
+        _save.Classes.Add("accent");
+        _save.Click += (_, _) => Save();
 
         Content = new StackPanel
         {
@@ -70,15 +80,27 @@ internal sealed class HotkeyRecorderWindow : Window
             Spacing = 12,
             Children =
             {
-                new TextBlock
+                new StackPanel
                 {
-                    Text = $"Press the new shortcut for “{command}”", FontSize = 14,
-                    FontWeight = FontWeight.SemiBold, Foreground = Fg, TextWrapping = TextWrapping.Wrap,
+                    Spacing = 3,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = $"Change the shortcut for “{command}”", FontSize = 14,
+                            FontWeight = FontWeight.SemiBold, Foreground = Fg, TextWrapping = TextWrapping.Wrap,
+                        },
+                        new TextBlock
+                        {
+                            Text = "Currently: " + (current?.Display().Replace("+", " + ") ?? "not set"),
+                            FontSize = 12, Foreground = Dim,
+                        },
+                    },
                 },
                 new Border
                 {
                     Background = new SolidColorBrush(Color.Parse("#171D29")),
-                    BorderBrush = Palette.AccentBrush,
+                    BorderBrush = Accent,
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(8),
                     MinHeight = 60,
@@ -86,12 +108,48 @@ internal sealed class HotkeyRecorderWindow : Window
                     Child = _chord,
                 },
                 _hint,
-                cancel,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { cancel, _save },
+                },
             },
         };
 
-        ShowLive(HotkeyModifiers.None);
-        ShowHint(DefaultHint, Dim);
+        Render(HotkeyModifiers.None);
+        ShowHint(WaitingHint, Dim);
+    }
+
+    /// <summary>The accent (primary-action) button look, shared with the settings window. Fluent paints a
+    /// button's background on its ContentPresenter, so the colours go there; the :disabled rule comes last so a
+    /// disabled accent button doesn't look clickable.</summary>
+    internal static void AddAccentStyle(Styles styles)
+    {
+        var bg = Palette.CardBgBrush;
+        styles.Add(new Style(x => x.OfType<Button>().Class("accent").Template().OfType<ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(ContentPresenter.BackgroundProperty, Accent),
+                new Setter(ContentPresenter.ForegroundProperty, bg),
+            },
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("accent").Class(":pointerover").Template().OfType<ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(ContentPresenter.BackgroundProperty, new SolidColorBrush(Color.Parse("#8DBBFF"))),
+                new Setter(ContentPresenter.ForegroundProperty, bg),
+            },
+        });
+        styles.Add(new Style(x => x.OfType<Button>().Class("accent").Class(":disabled").Template().OfType<ContentPresenter>())
+        {
+            Setters =
+            {
+                new Setter(ContentPresenter.BackgroundProperty, new SolidColorBrush(Color.Parse("#2A3A55"))),
+                new Setter(ContentPresenter.ForegroundProperty, Dim),
+            },
+        });
     }
 
     protected override void OnOpened(EventArgs e)
@@ -105,15 +163,16 @@ internal sealed class HotkeyRecorderWindow : Window
         e.Handled = true; // every key is input here; none should reach the window's default handling
         HotkeyModifiers modifiers = ToHotkeyModifiers(e.KeyModifiers);
 
-        if (e.Key == Key.Escape && modifiers == HotkeyModifiers.None)
+        if (modifiers == HotkeyModifiers.None)
         {
-            Close(null);
-            return;
+            if (e.Key == Key.Escape) { Close(null); return; }
+            if (e.Key == Key.Enter) { Save(); return; }
         }
 
         if (IsModifierKey(e.Key))
         {
-            ShowLive(modifiers | ModifierOf(e.Key));
+            _holdingProposal = false; // a new modifier starts a new combination
+            Render(modifiers | ModifierOf(e.Key));
             return;
         }
 
@@ -128,13 +187,9 @@ internal sealed class HotkeyRecorderWindow : Window
             return;
         }
 
-        var chord = new HotkeyChord(modifiers, key);
-        if (_validate(chord) is { } problem)
-        {
-            ShowHint(problem, Warn);
-            return;
-        }
-        Close(chord);
+        Propose(new HotkeyChord(modifiers, key));
+        _holdingProposal = true;
+        Render(modifiers);
     }
 
     protected override void OnKeyUp(KeyEventArgs e)
@@ -142,30 +197,77 @@ internal sealed class HotkeyRecorderWindow : Window
         e.Handled = true;
         HotkeyModifiers modifiers = ToHotkeyModifiers(e.KeyModifiers);
         if (IsModifierKey(e.Key)) modifiers &= ~ModifierOf(e.Key);
-        ShowLive(modifiers);
+        if (modifiers == HotkeyModifiers.None) _holdingProposal = false;
+        Render(modifiers);
     }
 
-    private void ShowLive(HotkeyModifiers modifiers)
+    // A complete chord was pressed: it becomes the proposal, and Save follows whether it can be used.
+    private void Propose(HotkeyChord chord)
     {
-        if (modifiers == HotkeyModifiers.None)
+        _proposed = chord;
+        if (chord == _current)
         {
-            _chord.Text = "Waiting for keys…";
-            _chord.Foreground = Dim;
+            _proposedValid = false;
+            ShowHint("That's the shortcut it already has. Press another, or Cancel.", Dim);
+        }
+        else if (_validate(chord) is { } problem)
+        {
+            _proposedValid = false;
+            ShowHint(problem + " Press another combination.", Warn);
+        }
+        else
+        {
+            _proposedValid = true;
+            ShowHint("Press Save (or Enter) to keep it, or press another combination to replace it.", Dim);
+        }
+        _save.IsEnabled = _proposedValid;
+    }
+
+    /// <summary>Design-shot only: show <paramref name="chord"/> as if it had just been pressed and let go.</summary>
+    internal void ProposeForShot(HotkeyChord chord)
+    {
+        Propose(chord);
+        Render(HotkeyModifiers.None);
+    }
+
+    private void Save()
+    {
+        if (_proposedValid && _proposed is { } chord) Close(chord);
+    }
+
+    // The box: the modifiers being held (with "…" for the key still to come), else the proposed chord, else a
+    // waiting prompt. The proposal stays on screen once the keys are let go, and while its own keys are still
+    // held, so it doesn't flick back to "Ctrl + Alt + …" the moment the trigger key is pressed.
+    private void Render(HotkeyModifiers held)
+    {
+        if (held != HotkeyModifiers.None && !(_proposed is not null && _holdingProposal))
+        {
+            _chord.Text = string.Join(" + ", ModifierNames(held)) + " + …";
+            _chord.Foreground = Fg;
             return;
         }
-        var parts = new List<string>(4);
-        if (modifiers.HasFlag(HotkeyModifiers.Control)) parts.Add("Ctrl");
-        if (modifiers.HasFlag(HotkeyModifiers.Alt)) parts.Add("Alt");
-        if (modifiers.HasFlag(HotkeyModifiers.Shift)) parts.Add("Shift");
-        if (modifiers.HasFlag(HotkeyModifiers.Win)) parts.Add("Win");
-        _chord.Text = string.Join(" + ", parts) + " + …";
-        _chord.Foreground = Fg;
+        if (_proposed is { } p)
+        {
+            _chord.Text = p.Display().Replace("+", " + ");
+            _chord.Foreground = _proposedValid ? Accent : Warn;
+            return;
+        }
+        _chord.Text = "Waiting for keys…";
+        _chord.Foreground = Dim;
     }
 
     private void ShowHint(string text, IBrush brush)
     {
         _hint.Text = text;
         _hint.Foreground = brush;
+    }
+
+    private static IEnumerable<string> ModifierNames(HotkeyModifiers m)
+    {
+        if (m.HasFlag(HotkeyModifiers.Control)) yield return "Ctrl";
+        if (m.HasFlag(HotkeyModifiers.Alt)) yield return "Alt";
+        if (m.HasFlag(HotkeyModifiers.Shift)) yield return "Shift";
+        if (m.HasFlag(HotkeyModifiers.Win)) yield return "Win";
     }
 
     private static HotkeyModifiers ToHotkeyModifiers(KeyModifiers m)

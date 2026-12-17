@@ -18,7 +18,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Settings now has a sidebar with General, Appearance, Navigation, Shortcuts, and About & updates pages.
 - Each page groups its options into cards, with each option's explanation beside its control.
 - Shortcuts are grouped into moving around and opening things, and show each shortcut as keys.
-- Click a shortcut to record a new one in a small window that shows the keys as you hold them.
+- Click a shortcut to change it: press the new combination, then Save. Cancel keeps the old one.
+- The change window shows the current shortcut and the keys as you hold them, and won't save a combination that's already taken.
+- The first two navigation shortcuts are now just called Down and Up.
 - × leaves a shortcut unset, so Hypertree doesn't claim that combination from other apps.
 - About shows the version, architecture, update channel and install type, and copies them for bug reports.
 - An x64 copy on an ARM64 PC says it runs under emulation and how to move to the native build.

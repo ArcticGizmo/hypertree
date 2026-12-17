@@ -321,22 +321,7 @@ internal sealed class SettingsWindow : Window
                 new Setter(ContentPresenter.ForegroundProperty, Ink),
             },
         });
-        Styles.Add(new Style(x => x.OfType<Button>().Class("accent").Template().OfType<ContentPresenter>())
-        {
-            Setters =
-            {
-                new Setter(ContentPresenter.BackgroundProperty, Accent),
-                new Setter(ContentPresenter.ForegroundProperty, WindowBg),
-            },
-        });
-        Styles.Add(new Style(x => x.OfType<Button>().Class("accent").Class(":pointerover").Template().OfType<ContentPresenter>())
-        {
-            Setters =
-            {
-                new Setter(ContentPresenter.BackgroundProperty, new SolidColorBrush(Color.Parse("#8DBBFF"))),
-                new Setter(ContentPresenter.ForegroundProperty, WindowBg),
-            },
-        });
+        HotkeyRecorderWindow.AddAccentStyle(Styles);
     }
 
     // ── Pages ───────────────────────────────────────────────────────────────────────

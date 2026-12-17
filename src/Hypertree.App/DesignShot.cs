@@ -7,6 +7,7 @@ using Hypertree.App.Views;
 using Hypertree.App.Views.Scene;
 using Hypertree.Desktops;
 using Hypertree.Layout;
+using Hypertree.Platform;
 using Hypertree.Scopes;
 using Hypertree.Settings;
 using Hypertree.Spatial;
@@ -306,7 +307,15 @@ internal static class DesignShot
         }
 
         // The shortcut recorder, waiting for keys (opened from a Shortcuts row).
-        SaveCard(new HotkeyRecorderWindow("Open map", _ => null), Path.Combine(outDir, "card-hotkey-recorder.png"));
+        var mapChord = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Alt, HotkeyKey.M);
+        SaveCard(new HotkeyRecorderWindow("Open map", mapChord, _ => null), Path.Combine(outDir, "card-hotkey-recorder.png"));
+        // ...and with a new chord proposed, waiting on Save; then one that's taken.
+        var proposed = new HotkeyRecorderWindow("Open map", mapChord, _ => null);
+        proposed.ProposeForShot(new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, HotkeyKey.M));
+        SaveCard(proposed, Path.Combine(outDir, "card-hotkey-recorder-proposed.png"));
+        var taken = new HotkeyRecorderWindow("Open map", mapChord, c => $"{c.Display()} is already used by “Command palette”.");
+        taken.ProposeForShot(new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Alt, HotkeyKey.P));
+        SaveCard(taken, Path.Combine(outDir, "card-hotkey-recorder-taken.png"));
 
         // The explorer-restart toast, in both states. Otherwise only reachable by killing explorer.exe.
         foreach (bool waiting in new[] { true, false })

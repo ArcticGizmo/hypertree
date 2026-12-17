@@ -10,7 +10,7 @@ namespace Hypertree.App.Views;
 
 /// <summary>
 /// A settings field for one global hotkey, modelled on ../shrike's: the current chord drawn as keycaps,
-/// a click opens <see cref="HotkeyRecorderWindow"/> to record a new one, and a × clears it so the command
+/// a click opens <see cref="HotkeyRecorderWindow"/> to record a new one (applied only on its Save), and a × clears it so the command
 /// has no shortcut. <see cref="ChordChanged"/> fires on every change the user makes (not on a programmatic
 /// set of <see cref="Chord"/>).
 /// </summary>
@@ -85,7 +85,7 @@ internal sealed class HotkeyPicker : UserControl
     private async Task RecordAsync()
     {
         if (TopLevel.GetTopLevel(this) is not Window owner) return;
-        HotkeyChord? result = await new HotkeyRecorderWindow(_command, _validate).ShowDialog<HotkeyChord?>(owner);
+        HotkeyChord? result = await new HotkeyRecorderWindow(_command, _chord, _validate).ShowDialog<HotkeyChord?>(owner);
         if (result is null || result == _chord) return;
         Chord = result;
         ChordChanged?.Invoke();
